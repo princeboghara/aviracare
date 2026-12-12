@@ -213,133 +213,280 @@ router.post('/upload-orders-excel', upload.single('excelFile'), async (req, res)
     }
 });
 
-// 📦 Helper: Fetch all orders from orders_master with joined or manual tracking number & consignment dispatch details
-async function getOrdersMasterWithTracking() {
-    return await db.query(`
-        WITH latest_cp AS (
-            SELECT DISTINCT ON (order_no)
-                order_no, tracking, consignment_id
-            FROM consignment_parcels
-            WHERE order_no IS NOT NULL AND order_no != ''
-            ORDER BY order_no, id DESC
-        ),
-        latest_cp_by_trk AS (
-            SELECT DISTINCT ON (tracking)
-                tracking, order_no, consignment_id
-            FROM consignment_parcels
-            WHERE tracking IS NOT NULL AND tracking != ''
-            ORDER BY tracking, id DESC
-        ),
-        latest_mb AS (
-            SELECT DISTINCT ON (order_no)
-                order_no, tracking, consignment_id
-            FROM main_database
-            WHERE order_no IS NOT NULL AND order_no != ''
-            ORDER BY order_no, sr_no DESC
-        ),
-        latest_mb_by_trk AS (
-            SELECT DISTINCT ON (tracking)
-                tracking, order_no, consignment_id
-            FROM main_database
-            WHERE tracking IS NOT NULL AND tracking != ''
-            ORDER BY tracking, sr_no DESC
-        )
-        SELECT 
-            om.*,
-            COALESCE(
-                NULLIF(om.tracking_no, ''),
-                NULLIF(ot.tracking_no, ''),
-                NULLIF(cp.tracking, ''),
-                NULLIF(mb.tracking, ''),
-                ''
-            ) as tracking_no,
-            COALESCE(c.consignment_no, '') as consignment_no,
-            COALESCE(c.title, '') as consignment_title,
-            COALESCE(c.dispatch_date, '') as dispatch_date,
-            c.id as consignment_id
-        FROM orders_master om
-        LEFT JOIN order_trackings ot ON (ot.order_no = om.order_no AND ot.tracking_no IS NOT NULL AND ot.tracking_no != '')
-        LEFT JOIN latest_cp cp ON (cp.order_no = om.order_no AND om.order_no != '')
-        LEFT JOIN latest_cp_by_trk cp_trk ON (
-            (cp_trk.tracking = om.tracking_no AND om.tracking_no != '' AND om.tracking_no != 'SHOP PICKUP')
-            OR (om.tracking_no LIKE 'WITH%' AND cp_trk.tracking = (regexp_match(om.tracking_no, '\\(([A-Z0-9]+)\\)'))[1])
-        )
-        LEFT JOIN latest_mb mb ON (mb.order_no = om.order_no AND om.order_no != '')
-        LEFT JOIN latest_mb_by_trk mb_trk ON (
-            (mb_trk.tracking = om.tracking_no AND om.tracking_no != '' AND om.tracking_no != 'SHOP PICKUP')
-            OR (om.tracking_no LIKE 'WITH%' AND mb_trk.tracking = (regexp_match(om.tracking_no, '\\(([A-Z0-9]+)\\)'))[1])
-        )
-        LEFT JOIN consignments c ON c.id = COALESCE(cp.consignment_id, cp_trk.consignment_id, mb.consignment_id, mb_trk.consignment_id)
-        ORDER BY 
-            CASE 
-                WHEN om.order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(om.order_no FROM 5) AS INTEGER)
-                ELSE om.id 
-            END DESC
-    `);
+// 📦 Shared Helper: Fetch all orders from orders_master with tracking, dispatch status & v2 details
+const getOrdersMasterWithTracking = () => db.getOrdersMasterWithTracking();
+
+const VALID_DISPATCH_STATUSES = new Set(['PENDING', 'WAITING', 'DISPATCHED', 'SHOPPY', 'RETURNED', 'REDISPATCHED']);
+
+/**
+ * Resolves the next dispatch_status cleanly given current status, tracking, and optional explicit target.
+ */
+function resolveNextDispatchStatus(currentStatus, currentTracking, nextTracking, explicitStatus) {
+    const cleanExplicit = explicitStatus ? String(explicitStatus).toUpperCase().trim() : '';
+    if (VALID_DISPATCH_STATUSES.has(cleanExplicit)) return cleanExplicit;
+
+    const curStatus = String(currentStatus || '').toUpperCase().trim() ||
+        (currentTracking ? (currentTracking.toUpperCase().includes('SHOP') ? 'SHOPPY' : 'DISPATCHED') : 'PENDING');
+    if (nextTracking) {
+        if (nextTracking.toUpperCase().includes('SHOP') && curStatus !== 'RETURNED') return 'SHOPPY';
+        if (curStatus === 'RETURNED') return 'REDISPATCHED';
+        if (curStatus === 'PENDING' || curStatus === 'WAITING' || curStatus === 'SHOPPY') return 'DISPATCHED';
+        return curStatus;
+    }
+    return (curStatus === 'DISPATCHED' || curStatus === 'SHOPPY') ? 'PENDING' : curStatus;
 }
 
-// ✏️ 4. Update Single Order (With Tracking Number Editing & Shop Pickup Support)
+/**
+ * Propagates a newly assigned tracking number to any orders linked via with_order_no.
+ */
+async function propagateTrackingToWithOrders(parentOrderNo, trackingNo, parentStatus = '') {
+    const cleanParent = (parentOrderNo || '').toUpperCase().trim();
+    const cleanTrk = (trackingNo || '').toUpperCase().trim();
+    if (!cleanParent || !cleanTrk) return;
+
+    const childStatus = (String(parentStatus).toUpperCase().trim() === 'SHOPPY' || cleanTrk.includes('SHOP'))
+        ? 'SHOPPY'
+        : 'DISPATCHED';
+
+    const linkedRes = await db.query(`
+        UPDATE orders_master
+        SET tracking_no = $1::varchar,
+            dispatch_status = CASE
+                WHEN COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') IN ('PENDING', 'WAITING', 'DISPATCHED', 'SHOPPY') THEN $2::varchar
+                ELSE dispatch_status
+            END
+        WHERE UPPER(TRIM(with_order_no)) = $3::varchar
+        RETURNING order_no, member_id
+    `, [cleanTrk, childStatus, cleanParent]);
+
+    for (const child of linkedRes.rows) {
+        if (!child.order_no) continue;
+        await db.query(
+            `UPDATE main_database SET tracking = $1::varchar, delivery_status = COALESCE($2::varchar, delivery_status) WHERE order_no = $3::varchar`,
+            [cleanTrk, childStatus === 'SHOPPY' ? 'Shop Pickup' : null, child.order_no]
+        );
+        await db.query(`
+            INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
+            VALUES ($1, $2, $3, NOW())
+            ON CONFLICT (order_no) DO UPDATE
+            SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
+        `, [child.order_no, cleanTrk, child.member_id || null]);
+    }
+}
+
+/**
+ * Decodes common HTML entities (&amp;, &#x2B;, &#39;, etc.) and collapses extra spaces.
+ */
+function decodeBasicHtmlEntities(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * Syncs orders_master tracking & dispatch_status when Consignment/Manual Entry assigns a tracking number.
+ */
+async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPatch = null) {
+    if (!orderNo) return;
+    await db.ensureOrdersV2Schema();
+    const cleanOrd = orderNo.toUpperCase().trim();
+    const cleanTrk = (tracking || '').toUpperCase().trim();
+    const mobilePatch = contactPatch?.mobile ? String(contactPatch.mobile).trim() : '';
+    const pincodePatch = contactPatch?.pincode ? String(contactPatch.pincode).trim() : '';
+    const cityPatch = contactPatch?.city ? String(contactPatch.city).trim().toUpperCase() : '';
+    const statePatch = contactPatch?.state ? String(contactPatch.state).trim().toUpperCase() : '';
+    const addressPatch = contactPatch?.address ? decodeBasicHtmlEntities(contactPatch.address).toUpperCase() : '';
+
+    await db.query(`
+        UPDATE orders_master
+        SET tracking_no = CASE WHEN $1::varchar != '' THEN $1::varchar ELSE tracking_no END,
+            dispatch_status = CASE
+                WHEN $1::varchar != '' AND UPPER($1::varchar) LIKE '%SHOP%' THEN 'SHOPPY'
+                WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') = 'RETURNED' THEN 'REDISPATCHED'
+                WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') IN ('PENDING', 'WAITING', 'SHOPPY') THEN 'DISPATCHED'
+                ELSE COALESCE(dispatch_status, 'PENDING')
+            END,
+            redispatched_at = CASE
+                WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') = 'RETURNED' THEN NOW()
+                ELSE redispatched_at
+            END,
+            mobile = COALESCE(NULLIF($3::varchar, ''), mobile),
+            pincode = COALESCE(NULLIF($4::varchar, ''), pincode),
+            city = COALESCE(NULLIF($5::varchar, ''), city),
+            state = COALESCE(NULLIF($6::varchar, ''), state),
+            address = COALESCE(NULLIF($7::text, ''), address)
+        WHERE UPPER(order_no) = $2::varchar
+    `, [cleanTrk, cleanOrd, mobilePatch, pincodePatch, cityPatch, statePatch, addressPatch]);
+    if (cleanTrk) {
+        await propagateTrackingToWithOrders(cleanOrd, cleanTrk);
+    }
+}
+
+/**
+ * Shared helper that clears tracking, consignment link, and tracking vault entries when an order moves back to PENDING or WAITING.
+ */
+async function resetOrderTrackingForUnshippedStatus(orderNo, targetStatus) {
+    const cleanOrd = String(orderNo || '').toUpperCase().trim();
+    if (!cleanOrd) return;
+    const mbStatus = targetStatus === 'WAITING' ? 'Waiting' : 'Pending';
+
+    await db.query('DELETE FROM order_trackings WHERE UPPER(TRIM(order_no)) = $1::varchar', [cleanOrd]);
+    await db.query('DELETE FROM consignment_parcels WHERE UPPER(TRIM(order_no)) = $1::varchar', [cleanOrd]);
+    await db.query(`
+        UPDATE main_database
+        SET tracking = '',
+            consignment_id = NULL,
+            delivery_status = $1::varchar
+        WHERE UPPER(TRIM(order_no)) = $2::varchar
+    `, [mbStatus, cleanOrd]);
+}
+
+// ✏️ 4. Update Single Order (With Tracking Number Editing, Shop Pickup & Dispatch Status Support)
 router.post('/update-order/:id', async (req, res) => {
     try {
+        await db.ensureOrdersV2Schema();
         const { id } = req.params;
-        const { orderDate, memberId, name, pv, amount, trackingNo } = req.body;
+        const { orderDate, memberId, name, pv, amount, trackingNo, dispatchStatus, statusNote, withOrderNo } = req.body;
 
-        const cleanTracking = trackingNo !== undefined ? trackingNo.trim().toUpperCase() : '';
+        const existingRes = await db.query('SELECT * FROM orders_master WHERE id = $1', [id]);
+        if (existingRes.rows.length === 0) {
+            return res.json({ success: false, msg: 'Order not found.' });
+        }
+        const prev = existingRes.rows[0];
+        const prevTracking = (prev.tracking_no || '').trim().toUpperCase();
+        let cleanTracking = trackingNo !== undefined ? trackingNo.trim().toUpperCase() : prevTracking;
+        const cleanWithOrderNo = withOrderNo !== undefined ? String(withOrderNo).trim().toUpperCase() : (prev.with_order_no || '');
+
+        // If linked with another order and tracking wasn't entered manually, inherit parent order's tracking
+        if (cleanWithOrderNo && !cleanTracking) {
+            const parentRes = await db.query(`
+                SELECT COALESCE(
+                    NULLIF(om.tracking_no, ''),
+                    (SELECT NULLIF(ot.tracking_no, '') FROM order_trackings ot WHERE ot.order_no = om.order_no LIMIT 1),
+                    (SELECT NULLIF(cp.tracking, '') FROM consignment_parcels cp WHERE cp.order_no = om.order_no ORDER BY cp.id DESC LIMIT 1),
+                    (SELECT NULLIF(mb.tracking, '') FROM main_database mb WHERE mb.order_no = om.order_no ORDER BY mb.sr_no DESC LIMIT 1),
+                    ''
+                ) as resolved_tracking
+                FROM orders_master om
+                WHERE UPPER(om.order_no) = $1::varchar
+                LIMIT 1
+            `, [cleanWithOrderNo]);
+            if (parentRes.rows[0]?.resolved_tracking) {
+                cleanTracking = parentRes.rows[0].resolved_tracking.trim().toUpperCase();
+            }
+        }
+
+        const nextStatus = cleanWithOrderNo && (!dispatchStatus || dispatchStatus === '')
+            ? (cleanTracking.includes('SHOP') ? 'SHOPPY' : 'DISPATCHED')
+            : resolveNextDispatchStatus(prev.dispatch_status, prevTracking, cleanTracking, dispatchStatus);
+
+        const isUnshippedStatus = (nextStatus === 'PENDING' || nextStatus === 'WAITING');
+        if (isUnshippedStatus) {
+            cleanTracking = '';
+        }
+        const effectiveWithOrderNo = isUnshippedStatus ? '' : cleanWithOrderNo;
+
+        let history = Array.isArray(prev.tracking_history) ? [...prev.tracking_history] : [];
+        if ((prevTracking && prevTracking !== cleanTracking) || nextStatus !== prev.dispatch_status) {
+            history.push({
+                tracking_no: cleanTracking || prevTracking || '',
+                previous_tracking: prevTracking || '',
+                status: nextStatus,
+                note: (statusNote || (effectiveWithOrderNo ? `With ${effectiveWithOrderNo}` : '')).trim(),
+                changed_at: new Date().toISOString()
+            });
+        }
 
         const updateQuery = `
             UPDATE orders_master 
-            SET order_date = $1, member_id = $2, name = $3, pv = $4, amount = $5, tracking_no = $6
-            WHERE id = $7
+            SET order_date = $1::varchar,
+                member_id = $2::varchar,
+                name = $3::varchar,
+                pv = $4::varchar,
+                amount = $5::varchar,
+                tracking_no = $6::varchar,
+                dispatch_status = $7::varchar,
+                status_note = COALESCE(NULLIF($8::text, ''), status_note),
+                returned_at = CASE WHEN $7::varchar = 'RETURNED' THEN COALESCE(returned_at, NOW()) ELSE returned_at END,
+                redispatched_at = CASE WHEN $7::varchar = 'REDISPATCHED' THEN NOW() ELSE redispatched_at END,
+                tracking_history = $9::jsonb,
+                with_order_no = NULLIF($11::varchar, '')
+            WHERE id = $10::int
             RETURNING *;
         `;
 
         const updatedRes = await db.query(updateQuery, [
-            (orderDate || '').trim(),
-            (memberId || '').toUpperCase().trim(),
-            (name || '').toUpperCase().trim(),
-            (pv || '0').toString().trim(),
-            (amount || '0').toString().trim(),
+            (orderDate !== undefined ? orderDate : prev.order_date || '').trim(),
+            (memberId !== undefined ? memberId : prev.member_id || '').toUpperCase().trim(),
+            (name !== undefined ? name : prev.name || '').toUpperCase().trim(),
+            (pv !== undefined ? pv : prev.pv || '0').toString().trim(),
+            (amount !== undefined ? amount : prev.amount || '0').toString().trim(),
             cleanTracking,
-            id
+            nextStatus,
+            (statusNote || '').trim(),
+            JSON.stringify(history),
+            id,
+            effectiveWithOrderNo
         ]);
 
         const updatedOrder = updatedRes.rows[0];
         if (updatedOrder && updatedOrder.order_no) {
-            // Also sync tracking to consignment_parcels if order exists there
-            await db.query(`
-                UPDATE consignment_parcels 
-                SET tracking = $1 
-                WHERE order_no = $2
-            `, [cleanTracking, updatedOrder.order_no]);
+            if (isUnshippedStatus) {
+                await resetOrderTrackingForUnshippedStatus(updatedOrder.order_no, nextStatus);
+            } else {
+                await db.query(`
+                    UPDATE consignment_parcels 
+                    SET tracking = $1 
+                    WHERE order_no = $2
+                `, [cleanTracking, updatedOrder.order_no]);
 
-            // Directly sync updates to main_database
-            await db.query(`
-                INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-                ON CONFLICT (order_no) DO UPDATE
-                SET member_id = EXCLUDED.member_id,
-                    name = EXCLUDED.name,
-                    order_date = EXCLUDED.order_date,
-                    pv = EXCLUDED.pv,
-                    amount = EXCLUDED.amount,
-                    tracking = EXCLUDED.tracking;
-            `, [
-                updatedOrder.order_no,
-                updatedOrder.member_id,
-                updatedOrder.name,
-                updatedOrder.order_date,
-                updatedOrder.pv,
-                updatedOrder.amount,
-                cleanTracking
-            ]);
+                const mainDeliveryStatus = nextStatus === 'RETURNED'
+                    ? 'Returned'
+                    : (nextStatus === 'REDISPATCHED'
+                        ? 'Redispatched'
+                        : (nextStatus === 'SHOPPY' ? 'Shop Pickup' : null));
 
-            // 🛡️ Permanently preserve in Tracking Vault
-            await db.query(`
-                INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
-                VALUES ($1, $2, $3, NOW())
-                ON CONFLICT (order_no) DO UPDATE
-                SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
-            `, [updatedOrder.order_no, cleanTracking, updatedOrder.member_id]);
+                await db.query(`
+                    INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, delivery_status)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::varchar, 'Pending'))
+                    ON CONFLICT (order_no) DO UPDATE
+                    SET member_id = EXCLUDED.member_id,
+                        name = EXCLUDED.name,
+                        order_date = EXCLUDED.order_date,
+                        pv = EXCLUDED.pv,
+                        amount = EXCLUDED.amount,
+                        tracking = EXCLUDED.tracking,
+                        delivery_status = COALESCE($8::varchar, main_database.delivery_status);
+                `, [
+                    updatedOrder.order_no,
+                    updatedOrder.member_id,
+                    updatedOrder.name,
+                    updatedOrder.order_date,
+                    updatedOrder.pv,
+                    updatedOrder.amount,
+                    cleanTracking,
+                    mainDeliveryStatus
+                ]);
+
+                if (cleanTracking) {
+                    await db.query(`
+                        INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
+                        VALUES ($1, $2, $3, NOW())
+                        ON CONFLICT (order_no) DO UPDATE
+                        SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
+                    `, [updatedOrder.order_no, cleanTracking, updatedOrder.member_id]);
+
+                    await propagateTrackingToWithOrders(updatedOrder.order_no, cleanTracking, nextStatus);
+                }
+            }
         }
 
         const allOrders = await getOrdersMasterWithTracking();
@@ -450,9 +597,12 @@ router.post('/bulk-shoppee-orders', async (req, res) => {
             return res.json({ success: false, msg: "No matching orders found." });
         }
 
-        // 2. Bulk update orders_master tracking_no to 'SHOP PICKUP'
+        // 2. Bulk update orders_master tracking_no to 'SHOP PICKUP' and move to SHOPPY section
         await db.query(
-            `UPDATE orders_master SET tracking_no = 'SHOP PICKUP' WHERE id = ANY($1::int[])`,
+            `UPDATE orders_master
+             SET tracking_no = 'SHOP PICKUP',
+                 dispatch_status = 'SHOPPY'
+             WHERE id = ANY($1::int[])`,
             [numericIds]
         );
 
@@ -495,6 +645,8 @@ router.post('/bulk-shoppee-orders', async (req, res) => {
                         ON CONFLICT (order_no) DO UPDATE
                         SET tracking_no = 'SHOP PICKUP', member_id = EXCLUDED.member_id, updated_at = NOW();
                     `, [r.order_no, r.member_id || null]);
+
+                    await propagateTrackingToWithOrders(r.order_no, 'SHOP PICKUP', 'SHOPPY');
                 }
             }
         }
@@ -710,10 +862,80 @@ router.get('/consignment-details/:id', async (req, res) => {
         res.json({
             success: true,
             consignment: cRes.rows[0],
-            parcels: pRes.rows
+            parcels: await db.enrichRowsWithPincodes(pRes.rows)
         });
     } catch (error) {
         console.error("Consignment Details Error:", error);
+        res.status(500).json({ success: false, msg: error.message });
+    }
+});
+
+// 4.1 Fetch Pending Dispatch Orders for Consignment Selection (with Pincode Address Line 1 / City / State & With-order info)
+router.get('/consignment-pending-orders', async (req, res) => {
+    try {
+        await db.ensureOrdersV2Schema();
+        const consignmentId = req.query.consignmentId ? parseInt(req.query.consignmentId, 10) : null;
+
+        const allRes = await getOrdersMasterWithTracking();
+        const allRows = allRes.rows || [];
+
+        const withChildrenMap = new Map();
+        for (const r of allRows) {
+            const parentOrd = String(r.with_order_no || '').toUpperCase().trim();
+            const childOrd = String(r.order_no || '').toUpperCase().trim();
+            if (parentOrd && childOrd) {
+                if (!withChildrenMap.has(parentOrd)) withChildrenMap.set(parentOrd, []);
+                withChildrenMap.get(parentOrd).push(childOrd);
+            }
+        }
+
+        const pendingRows = allRows.filter(r => {
+            const st = String(r.dispatch_status || 'PENDING').toUpperCase().trim();
+            return st === 'PENDING';
+        });
+
+        const pincodeMap = await db.getPincodeDetailsMap(pendingRows.map(r => r.pincode));
+
+        const inConsignmentSet = new Set();
+        if (consignmentId && !isNaN(consignmentId)) {
+            const cpRes = await db.query(
+                `SELECT DISTINCT UPPER(TRIM(order_no)) as order_no FROM consignment_parcels WHERE consignment_id = $1 AND order_no IS NOT NULL AND TRIM(order_no) != ''`,
+                [consignmentId]
+            );
+            cpRes.rows.forEach(r => inConsignmentSet.add(r.order_no));
+        }
+
+        const orders = pendingRows.map(r => {
+            const ordNo = String(r.order_no || '').toUpperCase().trim();
+            const pin = String(r.pincode || '').replace(/[^0-9]/g, '').trim() || String(r.pincode || '').trim();
+            const pinInfo = pincodeMap.get(pin) || {};
+            const cleanCity = (pinInfo.city || decodeBasicHtmlEntities(r.city || '')).toUpperCase();
+            const cleanState = (pinInfo.state || decodeBasicHtmlEntities(r.state || '')).toUpperCase();
+            const cleanAddress = (pinInfo.address || decodeBasicHtmlEntities(r.address || '')).toUpperCase();
+            return {
+                id: r.id,
+                order_no: ordNo,
+                order_date: r.order_date || '',
+                member_id: String(r.member_id || '').toUpperCase().trim(),
+                name: decodeBasicHtmlEntities(r.name || ''),
+                mobile: String(r.mobile || '').trim(),
+                pincode: pin,
+                city: cleanCity,
+                state: cleanState,
+                address: cleanAddress,
+                pincode_matched: Boolean(pinInfo.pincode),
+                pv: r.pv || '',
+                amount: r.amount || '',
+                items_json: r.items_json || [],
+                with_order_no: r.with_order_no || '',
+                linked_children: withChildrenMap.get(ordNo) || [],
+                already_in_consignment: Boolean(ordNo && inConsignmentSet.has(ordNo))
+            };
+        });
+
+        res.json({ success: true, orders, totalPending: orders.length });
+    } catch (error) {
+        console.error('Consignment Pending Orders Error:', error);
         res.status(500).json({ success: false, msg: error.message });
     }
 });
@@ -730,7 +952,10 @@ router.delete('/delete-consignment-parcel/:id', async (req, res) => {
         if (pRes.rows.length > 0) {
             const parcel = pRes.rows[0];
             await db.query('DELETE FROM consignment_parcels WHERE id = $1', [targetId]);
-            if (parcel.tracking) {
+            const cleanTrk = String(parcel.tracking || '').toUpperCase().trim();
+            const cleanOrd = String(parcel.order_no || '').toUpperCase().trim();
+
+            if (cleanTrk) {
                 await db.query(`
                     DELETE FROM pending_entries 
                     WHERE id IN (
@@ -738,7 +963,61 @@ router.delete('/delete-consignment-parcel/:id', async (req, res) => {
                         WHERE UPPER(tracking) = $1 AND (consignment_id = $2 OR consignment_id IS NULL)
                         ORDER BY id DESC LIMIT 1
                     )
-                `, [parcel.tracking.toUpperCase().trim(), parcel.consignment_id]);
+                `, [cleanTrk, parcel.consignment_id]);
+            }
+
+            if (cleanOrd) {
+                const remRes = await db.query(
+                    'SELECT id FROM consignment_parcels WHERE UPPER(TRIM(order_no)) = $1 LIMIT 1',
+                    [cleanOrd]
+                );
+                if (remRes.rows.length === 0) {
+                    const ordRes = await db.query(
+                        'SELECT tracking_no, dispatch_status FROM orders_master WHERE UPPER(TRIM(order_no)) = $1 LIMIT 1',
+                        [cleanOrd]
+                    );
+                    if (ordRes.rows.length > 0) {
+                        const omTrk = String(ordRes.rows[0].tracking_no || '').toUpperCase().trim();
+                        if (!omTrk || !cleanTrk || omTrk === cleanTrk) {
+                            await db.query(
+                                `UPDATE orders_master SET tracking_no = '', dispatch_status = 'PENDING' WHERE UPPER(TRIM(order_no)) = $1`,
+                                [cleanOrd]
+                            );
+                            await db.query(
+                                `UPDATE main_database SET tracking = '', consignment_id = NULL WHERE UPPER(TRIM(order_no)) = $1`,
+                                [cleanOrd]
+                            );
+                            if (cleanTrk) {
+                                await db.query(
+                                    `DELETE FROM order_trackings WHERE UPPER(TRIM(order_no)) = $1 AND UPPER(TRIM(tracking_no)) = $2`,
+                                    [cleanOrd, cleanTrk]
+                                );
+                            }
+                            const linkedChildren = await db.query(
+                                `SELECT order_no, member_id FROM orders_master WHERE UPPER(TRIM(with_order_no)) = $1`,
+                                [cleanOrd]
+                            );
+                            for (const child of linkedChildren.rows) {
+                                const childOrd = String(child.order_no || '').toUpperCase().trim();
+                                const withLabel = `WITH ${cleanOrd}`;
+                                await db.query(
+                                    `UPDATE orders_master SET tracking_no = $1, dispatch_status = 'DISPATCHED' WHERE UPPER(TRIM(order_no)) = $2`,
+                                    [withLabel, childOrd]
+                                );
+                                await db.query(
+                                    `UPDATE main_database SET tracking = $1 WHERE UPPER(TRIM(order_no)) = $2`,
+                                    [withLabel, childOrd]
+                                );
+                                await db.query(
+                                    `INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
+                                     VALUES ($1, $2, $3, NOW())
+                                     ON CONFLICT (order_no) DO UPDATE SET tracking_no = EXCLUDED.tracking_no, updated_at = NOW()`,
+                                    [childOrd, withLabel, child.member_id || null]
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -760,7 +1039,12 @@ router.get('/search-orders', async (req, res) => {
         // Check for exact order_no or member_id match (ideal for barcode scanner gun)
         const exactSql = `
             SELECT o.id, o.order_no, o.member_id, o.name, o.order_date, o.pv, o.amount,
-                   COALESCE(c.mobile, '') as mobile, COALESCE(c.email, '') as email
+                   COALESCE(NULLIF(TRIM(c.mobile), ''), NULLIF(TRIM(o.mobile), ''), '') as mobile,
+                   COALESCE(c.email, '') as email,
+                   COALESCE(o.pincode, '') as pincode,
+                   COALESCE(o.city, '') as city,
+                   COALESCE(o.state, '') as state,
+                   COALESCE(o.address, '') as address
             FROM orders_master o
             LEFT JOIN customers c ON UPPER(o.member_id) = UPPER(c.member_id)
             WHERE UPPER(o.order_no) = UPPER($1) 
@@ -774,7 +1058,12 @@ router.get('/search-orders', async (req, res) => {
         // Search matching orders by name, order_no, or member_id
         const searchSql = `
             SELECT o.id, o.order_no, o.member_id, o.name, o.order_date, o.pv, o.amount,
-                   COALESCE(c.mobile, '') as mobile, COALESCE(c.email, '') as email
+                   COALESCE(NULLIF(TRIM(c.mobile), ''), NULLIF(TRIM(o.mobile), ''), '') as mobile,
+                   COALESCE(c.email, '') as email,
+                   COALESCE(o.pincode, '') as pincode,
+                   COALESCE(o.city, '') as city,
+                   COALESCE(o.state, '') as state,
+                   COALESCE(o.address, '') as address
             FROM orders_master o
             LEFT JOIN customers c ON UPPER(o.member_id) = UPPER(c.member_id)
             WHERE o.name ILIKE $1 
@@ -868,130 +1157,179 @@ router.post('/sync-customers', async (req, res) => {
     }
 });
 
-// 💾 10. Save Manual Parcel Entry (Supports Consignments & Standalone)
+/**
+ * Shared helper that persists a single parcel into consignment_parcels, main_database, orders_master, and order_trackings.
+ * Resolves Address Line 1, City, and State from PostgreSQL `pincodes` when available.
+ */
+async function saveParcelEntryToConsignment(item, explicitConsignmentId = null, preloadedPinMap = null) {
+    const consignmentId = explicitConsignmentId || (item.consignment_id ? parseInt(item.consignment_id, 10) : null);
+
+    const tracking = String(item.tracking || '').trim().toUpperCase();
+    const weight = String(item.weight || '').trim();
+    const length = String(item.length || '').trim();
+    const breadth = String(item.breadth || '').trim();
+    const height = String(item.height || '').trim();
+    const name = decodeBasicHtmlEntities(item.name || '').toUpperCase();
+    const mobile = String(item.mobile || '').replace(/[^0-9]/g, '').slice(-10) || String(item.mobile || '').trim();
+    const pincode = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
+
+    const pinMap = preloadedPinMap || (pincode ? await db.getPincodeDetailsMap([pincode]) : new Map());
+    const pinInfo = pinMap.get(pincode) || {};
+
+    const city = (pinInfo.city || decodeBasicHtmlEntities(item.city || '')).toUpperCase();
+    const state = (pinInfo.state || decodeBasicHtmlEntities(item.state || '')).toUpperCase();
+    const address = (pinInfo.address || decodeBasicHtmlEntities(item.address || '')).toUpperCase();
+
+    const order_no = String(item.order_no || '').trim().toUpperCase();
+    const member_id = String(item.member_id || '').trim().toUpperCase();
+    const order_date = String(item.order_date || '').trim();
+    const pv = item.pv !== undefined && item.pv !== null ? String(item.pv).trim() : '';
+    const amount = item.amount !== undefined && item.amount !== null ? String(item.amount).trim() : '';
+
+    const contactPatch = { mobile, pincode, city, state, address };
+    let savedParcel = { tracking, name, member_id, order_no };
+
+    if (consignmentId) {
+        const cpRes = await db.query(`
+            INSERT INTO consignment_parcels (consignment_id, tracking, weight, length, breadth, height, name, mobile, pincode, city, state, address, order_no, member_id, order_date, pv, amount)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *
+        `, [consignmentId, tracking, weight, length, breadth, height, name, mobile, pincode, city, state, address, order_no, member_id, order_date, pv, amount]);
+        savedParcel = cpRes.rows[0];
+    }
+
+    const consignmentIdParam = consignmentId || null;
+    if (order_no) {
+        await db.query(`
+            INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', $9, $10)
+            ON CONFLICT (order_no) DO UPDATE
+            SET tracking = EXCLUDED.tracking,
+                consignment_id = COALESCE(EXCLUDED.consignment_id, main_database.consignment_id),
+                destination = COALESCE(NULLIF(EXCLUDED.destination, ''), main_database.destination),
+                pincode = COALESCE(NULLIF(EXCLUDED.pincode, ''), main_database.pincode);
+        `, [order_no, member_id, name, order_date, pv, amount, tracking, consignmentIdParam, city, pincode]);
+
+        await syncOrderMasterTrackingOnManualSave(order_no, tracking, contactPatch);
+
+        if (tracking) {
+            await db.query(`
+                INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
+                VALUES ($1, $2, $3, NOW())
+                ON CONFLICT (order_no) DO UPDATE
+                SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
+            `, [order_no, tracking, member_id]);
+        }
+    } else if (consignmentId && member_id) {
+        const existingMain = await db.query('SELECT sr_no FROM main_database WHERE UPPER(member_id) = $1 ORDER BY sr_no DESC LIMIT 1', [member_id]);
+        if (existingMain.rows.length > 0) {
+            await db.query('UPDATE main_database SET tracking = $1, consignment_id = $2, destination = COALESCE(NULLIF($3, \'\'), destination), pincode = COALESCE(NULLIF($4, \'\'), pincode) WHERE sr_no = $5', [tracking, consignmentIdParam, city, pincode, existingMain.rows[0].sr_no]);
+        } else {
+            await db.query(`
+                INSERT INTO main_database (member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, 'Pending', $8, $9)
+            `, [member_id, name, order_date, pv, amount, tracking, consignmentIdParam, city, pincode]);
+        }
+    } else {
+        await db.query(`
+            INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', $9, $10)
+        `, [order_no || null, member_id, name, order_date, pv, amount, tracking, consignmentIdParam, city, pincode]);
+    }
+
+    return savedParcel;
+}
+
+// 💾 10. Save Single Parcel Entry (Legacy & Consignment Support)
 router.post('/save-manual', async (req, res) => {
     try {
-        const item = req.body;
+        const item = req.body || {};
         const consignmentId = item.consignment_id ? parseInt(item.consignment_id, 10) : null;
-
-        const tracking = (item.tracking || '').trim().toUpperCase();
-        const weight = item.weight || '';
-        const length = item.length || '';
-        const breadth = item.breadth || '';
-        const height = item.height || '';
-        const name = (item.name || '').trim().toUpperCase();
-        const mobile = item.mobile || '';
-        const pincode = item.pincode || '';
-        const city = (item.city || '').trim().toUpperCase();
-        const state = (item.state || '').trim().toUpperCase();
-        const address = (item.address || '').trim().toUpperCase();
-
-        const order_no = (item.order_no || '').trim().toUpperCase();
-        const member_id = (item.member_id || '').trim().toUpperCase();
-        const order_date = (item.order_date || '').trim();
-        const pv = item.pv !== undefined && item.pv !== null ? String(item.pv).trim() : '';
-        const amount = item.amount !== undefined && item.amount !== null ? String(item.amount).trim() : '';
+        const savedParcel = await saveParcelEntryToConsignment(item, consignmentId);
 
         if (consignmentId) {
-            // 1. Insert into consignment_parcels
-            const cpRes = await db.query(`
-                INSERT INTO consignment_parcels (consignment_id, tracking, weight, length, breadth, height, name, mobile, pincode, city, state, address, order_no, member_id, order_date, pv, amount)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *
-            `, [consignmentId, tracking, weight, length, breadth, height, name, mobile, pincode, city, state, address, order_no, member_id, order_date, pv, amount]);
-            const savedParcel = cpRes.rows[0];
-
-            // 2. Direct Sync to main_database & orders_master (no pending_entries or confirm_member required)
-            if (order_no) {
-                await db.query(`
-                    INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', $9, $10)
-                    ON CONFLICT (order_no) DO UPDATE
-                    SET tracking = EXCLUDED.tracking,
-                        consignment_id = COALESCE(EXCLUDED.consignment_id, main_database.consignment_id),
-                        destination = COALESCE(NULLIF(EXCLUDED.destination, ''), main_database.destination),
-                        pincode = COALESCE(NULLIF(EXCLUDED.pincode, ''), main_database.pincode);
-                `, [order_no, member_id, name, order_date, pv, amount, tracking, consignmentId, city, pincode]);
-
-                await db.query(`
-                    UPDATE orders_master 
-                    SET tracking_no = $1 
-                    WHERE UPPER(order_no) = $2
-                `, [tracking, order_no]);
-
-                // 🛡️ Permanently preserve in Tracking Vault
-                if (tracking) {
-                    await db.query(`
-                        INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
-                        VALUES ($1, $2, $3, NOW())
-                        ON CONFLICT (order_no) DO UPDATE
-                        SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
-                    `, [order_no, tracking, member_id]);
-                }
-            } else if (member_id) {
-                const existingMain = await db.query('SELECT sr_no FROM main_database WHERE UPPER(member_id) = $1 ORDER BY sr_no DESC LIMIT 1', [member_id]);
-                if (existingMain.rows.length > 0) {
-                    await db.query('UPDATE main_database SET tracking = $1, consignment_id = $2, destination = COALESCE(NULLIF($3, \'\'), destination), pincode = COALESCE(NULLIF($4, \'\'), pincode) WHERE sr_no = $5', [tracking, consignmentId, city, pincode, existingMain.rows[0].sr_no]);
-                } else {
-                    await db.query(`
-                        INSERT INTO main_database (member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, 'Pending', $8, $9)
-                    `, [member_id, name, order_date, pv, amount, tracking, consignmentId, city, pincode]);
-                }
-            } else {
-                await db.query(`
-                    INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', $9, $10)
-                `, [order_no || null, member_id, name, order_date, pv, amount, tracking, consignmentId, city, pincode]);
-            }
-
-            // 3. Return all parcels for this consignment
             const allParcels = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [consignmentId]);
-
-            return res.json({ 
-                success: true, 
-                parcel: savedParcel, 
-                parcels: allParcels.rows,
-                msg: "Parcel added directly to master database successfully" 
+            return res.json({
+                success: true,
+                parcel: savedParcel,
+                parcels: await db.enrichRowsWithPincodes(allParcels.rows),
+                msg: "Parcel added directly to master database successfully"
             });
-        } else {
-            // Standalone save directly to main_database & orders_master
-            if (order_no) {
-                await db.query(`
-                    INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, delivery_status, destination, pincode)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, 'Pending', $8, $9)
-                    ON CONFLICT (order_no) DO UPDATE
-                    SET tracking = EXCLUDED.tracking,
-                        destination = COALESCE(NULLIF(EXCLUDED.destination, ''), main_database.destination),
-                        pincode = COALESCE(NULLIF(EXCLUDED.pincode, ''), main_database.pincode);
-                `, [order_no, member_id, name, order_date, pv, amount, tracking, city, pincode]);
-
-                await db.query(`
-                    UPDATE orders_master 
-                    SET tracking_no = $1 
-                    WHERE UPPER(order_no) = $2
-                `, [tracking, order_no]);
-
-                // 🛡️ Permanently preserve in Tracking Vault
-                if (tracking) {
-                    await db.query(`
-                        INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
-                        VALUES ($1, $2, $3, NOW())
-                        ON CONFLICT (order_no) DO UPDATE
-                        SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
-                    `, [order_no, tracking, member_id]);
-                }
-            } else {
-                await db.query(`
-                    INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, delivery_status, destination, pincode)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, 'Pending', $8, $9)
-                `, [order_no || null, member_id, name, order_date, pv, amount, tracking, city, pincode]);
-            }
-
-            return res.json({ success: true, parcel: { tracking, name, member_id, order_no }, msg: "Saved directly to master database" });
         }
+        return res.json({ success: true, parcel: savedParcel, msg: "Saved directly to master database" });
     } catch (error) {
         console.error("Save Manual Entry Error:", error);
         res.json({ success: false, msg: error.message });
+    }
+});
+
+// 💾 10.1 Batch Save Selected Pending Orders into a Consignment
+router.post('/save-consignment-batch', async (req, res) => {
+    try {
+        const consignmentId = parseInt(req.body?.consignment_id, 10);
+        const parcels = Array.isArray(req.body?.parcels) ? req.body.parcels : [];
+
+        if (isNaN(consignmentId)) {
+            return res.status(400).json({ success: false, msg: "Valid Consignment ID is required." });
+        }
+        if (parcels.length === 0) {
+            return res.status(400).json({ success: false, msg: "Please select at least one order to save." });
+        }
+
+        const cRes = await db.query('SELECT id, consignment_no FROM consignments WHERE id = $1', [consignmentId]);
+        if (cRes.rows.length === 0) {
+            return res.status(404).json({ success: false, msg: "Consignment not found." });
+        }
+
+        for (let i = 0; i < parcels.length; i++) {
+            const p = parcels[i] || {};
+            const ordLabel = String(p.order_no || p.name || `Row ${i + 1}`).trim();
+            const trk = String(p.tracking || '').trim();
+            const w = parseFloat(p.weight);
+            const l = parseFloat(p.length);
+            const b = parseFloat(p.breadth);
+            const h = parseFloat(p.height);
+
+            if (!trk) {
+                return res.status(400).json({ success: false, msg: `Tracking number is required for ${ordLabel}.` });
+            }
+            if (!(w > 0) || !(l > 0) || !(b > 0) || !(h > 0)) {
+                return res.status(400).json({ success: false, msg: `Weight and box dimensions (L x B x H) must be greater than 0 for ${ordLabel}.` });
+            }
+        }
+
+        const existingRes = await db.query(
+            `SELECT UPPER(TRIM(order_no)) as order_no FROM consignment_parcels WHERE consignment_id = $1 AND order_no IS NOT NULL AND TRIM(order_no) != ''`,
+            [consignmentId]
+        );
+        const existingOrderNos = new Set(existingRes.rows.map(r => r.order_no));
+
+        const savedParcels = [];
+        const skippedOrders = [];
+        const batchPinMap = await db.getPincodeDetailsMap(parcels.map(p => p?.pincode));
+
+        for (const p of parcels) {
+            const ordNo = String(p.order_no || '').trim().toUpperCase();
+            if (ordNo && existingOrderNos.has(ordNo)) {
+                skippedOrders.push(ordNo);
+                continue;
+            }
+            const saved = await saveParcelEntryToConsignment(p, consignmentId, batchPinMap);
+            savedParcels.push(saved);
+            if (ordNo) existingOrderNos.add(ordNo);
+        }
+
+        const allParcels = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [consignmentId]);
+        res.json({
+            success: true,
+            savedCount: savedParcels.length,
+            skippedOrders,
+            savedParcels,
+            parcels: await db.enrichRowsWithPincodes(allParcels.rows),
+            msg: `Saved ${savedParcels.length} parcel(s) to consignment ${cRes.rows[0].consignment_no}.`
+        });
+    } catch (error) {
+        console.error("Save Consignment Batch Error:", error);
+        res.status(500).json({ success: false, msg: error.message });
     }
 });
 
@@ -1057,7 +1395,15 @@ router.get('/export-excel', async (req, res) => {
             return clean || fullAddress;
         }
 
+        const exportPinMap = await db.getPincodeDetailsMap(dbEntries.map(e => e.pincode));
+
         dbEntries.forEach((item, index) => {
+            const cleanPin = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
+            const pinInfo = exportPinMap.get(cleanPin) || {};
+            const resolvedAdd1 = pinInfo.address || extractAreaOnly(item.address, item.city, item.state);
+            const resolvedCity = pinInfo.city || String(item.city || '').trim().toUpperCase();
+            const resolvedState = pinInfo.state || String(item.state || '').trim().toUpperCase();
+
             sheet.addRow({
                 sn: index + 1,
                 tracking: item.tracking,
@@ -1076,10 +1422,10 @@ router.get('/export-excel', async (req, res) => {
                 s_state: 'GUJRAT',
                 s_pin: '395010',
                 r_name: item.name,
-                r_add1: extractAreaOnly(item.address, item.city, item.state),
-                r_city: item.city,
-                r_state: item.state,
-                r_pin: item.pincode,
+                r_add1: resolvedAdd1,
+                r_city: resolvedCity,
+                r_state: resolvedState,
+                r_pin: cleanPin || item.pincode,
                 s_mobile: item.mobile, 
                 r_mobile: item.mobile,
                 cod_val: 0,
@@ -1180,12 +1526,18 @@ router.get('/export-consignment-excel/:id', async (req, res) => {
             return clean || fullAddress;
         }
 
+        const exportPinMap = await db.getPincodeDetailsMap(dbEntries.map(e => e.pincode));
+
         dbEntries.forEach((item, index) => {
             const mobileNum = (item.resolved_mobile && item.resolved_mobile.trim() !== '')
                 ? item.resolved_mobile.trim()
                 : (item.mobile ? item.mobile.trim() : '');
 
-            const areaOnly = extractAreaOnly(item.address, item.city, item.state);
+            const cleanPin = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
+            const pinInfo = exportPinMap.get(cleanPin) || {};
+            const resolvedAdd1 = pinInfo.address || extractAreaOnly(item.address, item.city, item.state);
+            const resolvedCity = pinInfo.city || String(item.city || '').trim().toUpperCase();
+            const resolvedState = pinInfo.state || String(item.state || '').trim().toUpperCase();
 
             sheet.addRow({
                 sn: index + 1,
@@ -1205,10 +1557,10 @@ router.get('/export-consignment-excel/:id', async (req, res) => {
                 s_state: 'GUJRAT',
                 s_pin: '395010',
                 r_name: item.name,
-                r_add1: areaOnly,
-                r_city: item.city,
-                r_state: item.state,
-                r_pin: item.pincode,
+                r_add1: resolvedAdd1,
+                r_city: resolvedCity,
+                r_state: resolvedState,
+                r_pin: cleanPin || item.pincode,
                 s_mobile: mobileNum, 
                 r_mobile: mobileNum,
                 cod_val: 0,
@@ -3188,6 +3540,300 @@ router.get('/orders-list', async (req, res) => {
         res.json({ success: true, orders: result.rows });
     } catch (err) {
         res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// =========================================================================
+// 🚀 VERSION 2 ORDERS APIs: Exact Avira Label Slip Proxy, 4-Tab Status & Batch Details Sync
+// =========================================================================
+
+// 🏷️ V2: Print Exact Single Avira Global 100x100mm Label Slip
+router.get('/orders-v2/print-slip/:id', async (req, res) => {
+    try {
+        const autoprint = req.query.autoprint !== '0';
+        const html = await orderSyncBot.fetchLabelSlipHtml({
+            orderIds: [req.params.id],
+            autoprint,
+            backUrl: '/admin/orders/pending'
+        });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(html);
+    } catch (err) {
+        console.error('V2 Print Single Slip Error:', err);
+        return res.status(500).send(`<div style="font-family:sans-serif;padding:24px;"><h3>Unable to fetch Avira Global Label Slip</h3><p>${err.message}</p><a href="/admin/orders/pending">Back to Orders</a></div>`);
+    }
+});
+
+// 🏷️ V2: Bulk Print Exact Avira Global 100x100mm Label Slips
+router.get('/orders-v2/print-slips', async (req, res) => {
+    try {
+        const ids = String(req.query.ids || '')
+            .split(',')
+            .map(s => parseInt(s.trim(), 10))
+            .filter(n => !isNaN(n));
+        if (ids.length === 0) {
+            return res.status(400).send('No valid orders selected for bulk slip printing.');
+        }
+
+        const autoprint = req.query.autoprint !== '0';
+        const html = await orderSyncBot.fetchLabelSlipHtml({
+            orderIds: ids,
+            autoprint,
+            backUrl: '/admin/orders/pending'
+        });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.send(html);
+    } catch (err) {
+        console.error('V2 Bulk Print Slips Error:', err);
+        return res.status(500).send(`<div style="font-family:sans-serif;padding:24px;"><h3>Unable to fetch Avira Global Label Slips</h3><p>${err.message}</p><a href="/admin/orders/pending">Back to Orders</a></div>`);
+    }
+});
+
+// 🔄 V2: Transition Order(s) Between Pending Dispatch / Dispatched / Returned / Redispatched
+router.post('/orders-v2/update-status', async (req, res) => {
+    try {
+        await db.ensureOrdersV2Schema();
+        const { ids, status, trackingNo, note } = req.body;
+        const targetStatus = String(status || '').toUpperCase().trim();
+
+        if (!VALID_DISPATCH_STATUSES.has(targetStatus)) {
+            return res.status(400).json({ success: false, msg: 'Invalid dispatch status. Use PENDING, WAITING, DISPATCHED, SHOPPY, RETURNED, or REDISPATCHED.' });
+        }
+
+        const numericIds = (Array.isArray(ids) ? ids : [ids])
+            .map(id => parseInt(id, 10))
+            .filter(id => !isNaN(id));
+        if (numericIds.length === 0) {
+            return res.status(400).json({ success: false, msg: 'No valid orders selected.' });
+        }
+
+        const cleanTracking = trackingNo !== undefined ? String(trackingNo).trim().toUpperCase() : null;
+        const cleanNote = note !== undefined ? String(note).trim() : '';
+
+        const existingRes = await db.query(
+            'SELECT id, order_no, member_id, name, order_date, pv, amount, tracking_no, dispatch_status, tracking_history FROM orders_master WHERE id = ANY($1::int[])',
+            [numericIds]
+        );
+
+        const isUnshippedTarget = (targetStatus === 'PENDING' || targetStatus === 'WAITING');
+
+        for (const row of existingRes.rows) {
+            const prevTracking = (row.tracking_no || '').trim().toUpperCase();
+            let nextTracking = isUnshippedTarget
+                ? ''
+                : (cleanTracking !== null ? cleanTracking : prevTracking);
+            if (targetStatus === 'SHOPPY' && (!nextTracking || !nextTracking.includes('SHOP'))) {
+                nextTracking = 'SHOP PICKUP';
+            }
+            const history = Array.isArray(row.tracking_history) ? [...row.tracking_history] : [];
+
+            history.push({
+                tracking_no: nextTracking,
+                previous_tracking: prevTracking,
+                status: targetStatus,
+                note: cleanNote,
+                changed_at: new Date().toISOString()
+            });
+
+            await db.query(`
+                UPDATE orders_master
+                SET dispatch_status = $1::varchar,
+                    tracking_no = $2::varchar,
+                    with_order_no = CASE WHEN $1::varchar IN ('PENDING', 'WAITING') THEN NULL ELSE with_order_no END,
+                    status_note = CASE WHEN $3::text != '' THEN $3::text ELSE status_note END,
+                    returned_at = CASE WHEN $1::varchar = 'RETURNED' THEN NOW() ELSE returned_at END,
+                    redispatched_at = CASE WHEN $1::varchar = 'REDISPATCHED' THEN NOW() ELSE redispatched_at END,
+                    tracking_history = $4::jsonb
+                WHERE id = $5::int
+            `, [targetStatus, nextTracking, cleanNote, JSON.stringify(history), row.id]);
+
+            if (row.order_no) {
+                if (isUnshippedTarget) {
+                    await resetOrderTrackingForUnshippedStatus(row.order_no, targetStatus);
+                } else {
+                    const mbStatus = targetStatus === 'RETURNED'
+                        ? 'Returned'
+                        : (targetStatus === 'REDISPATCHED'
+                            ? 'Redispatched'
+                            : (targetStatus === 'SHOPPY' ? 'Shop Pickup' : null));
+
+                    await db.query(`
+                        UPDATE main_database
+                        SET tracking = CASE WHEN $1::varchar != '' THEN $1::varchar ELSE tracking END,
+                            delivery_status = COALESCE($2::varchar, delivery_status)
+                        WHERE order_no = $3::varchar
+                    `, [nextTracking, mbStatus, row.order_no]);
+
+                    if ((cleanTracking !== null || targetStatus === 'SHOPPY') && nextTracking) {
+                        await db.query(`
+                            UPDATE consignment_parcels SET tracking = $1 WHERE order_no = $2
+                        `, [nextTracking, row.order_no]);
+
+                        await db.query(`
+                            INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
+                            VALUES ($1, $2, $3, NOW())
+                            ON CONFLICT (order_no) DO UPDATE
+                            SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
+                        `, [row.order_no, nextTracking, row.member_id || null]);
+                    }
+
+                    if (nextTracking) {
+                        await propagateTrackingToWithOrders(row.order_no, nextTracking, targetStatus);
+                    }
+                }
+            }
+        }
+
+        const allOrders = await getOrdersMasterWithTracking();
+        return res.json({
+            success: true,
+            msg: `Updated ${existingRes.rows.length} order(s) to ${targetStatus}.`,
+            orders: allOrders.rows
+        });
+    } catch (err) {
+        console.error('V2 Update Dispatch Status Error:', err);
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// 🔗 V2: Link Pending Order(s) as "With Order" (Same Tracking Number & Moves Out of Pending)
+router.post('/orders-v2/link-with-order', async (req, res) => {
+    try {
+        await db.ensureOrdersV2Schema();
+        const { ids, withOrderId, withOrderNo } = req.body;
+        const numericIds = (Array.isArray(ids) ? ids : [ids])
+            .map(id => parseInt(id, 10))
+            .filter(id => !isNaN(id));
+
+        if (numericIds.length === 0) {
+            return res.status(400).json({ success: false, msg: 'No order selected to link.' });
+        }
+
+        const parentId = withOrderId ? parseInt(withOrderId, 10) : null;
+        const cleanParentNo = withOrderNo ? String(withOrderNo).trim().toUpperCase() : '';
+        if (!parentId && !cleanParentNo) {
+            return res.status(400).json({ success: false, msg: 'Please select the primary order to ship with.' });
+        }
+
+        const allRes = await getOrdersMasterWithTracking();
+        const parent = allRes.rows.find(o =>
+            (parentId && o.id === parentId) || (cleanParentNo && (o.order_no || '').toUpperCase() === cleanParentNo)
+        );
+        if (!parent) {
+            return res.status(404).json({ success: false, msg: 'Selected primary order not found.' });
+        }
+        if (numericIds.includes(parent.id)) {
+            return res.status(400).json({ success: false, msg: 'An order cannot be linked with itself.' });
+        }
+
+        const parentTracking = (parent.tracking_no || '').trim().toUpperCase();
+        const parentStatus = (parent.dispatch_status || '').toUpperCase().trim();
+        const targetStatus = (parentStatus === 'SHOPPY' || parentTracking.includes('SHOP')) ? 'SHOPPY' : 'DISPATCHED';
+        const noteText = `With ${parent.order_no}`;
+
+        const childRes = await db.query(
+            'SELECT id, order_no, member_id, name, order_date, pv, amount, tracking_no, tracking_history FROM orders_master WHERE id = ANY($1::int[])',
+            [numericIds]
+        );
+
+        for (const child of childRes.rows) {
+            const history = Array.isArray(child.tracking_history) ? [...child.tracking_history] : [];
+            history.push({
+                tracking_no: parentTracking,
+                previous_tracking: (child.tracking_no || '').trim().toUpperCase(),
+                status: targetStatus,
+                with_order_no: parent.order_no,
+                note: noteText,
+                changed_at: new Date().toISOString()
+            });
+
+            await db.query(`
+                UPDATE orders_master
+                SET tracking_no = $1::varchar,
+                    with_order_no = $2::varchar,
+                    dispatch_status = $3::varchar,
+                    status_note = $4::text,
+                    tracking_history = $5::jsonb
+                WHERE id = $6::int
+            `, [parentTracking, parent.order_no, targetStatus, noteText, JSON.stringify(history), child.id]);
+
+            if (child.order_no) {
+                await db.query(`
+                    INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, delivery_status)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    ON CONFLICT (order_no) DO UPDATE
+                    SET tracking = EXCLUDED.tracking,
+                        delivery_status = CASE WHEN $8 = 'Shop Pickup' THEN 'Shop Pickup' ELSE main_database.delivery_status END;
+                `, [
+                    child.order_no,
+                    child.member_id || '',
+                    child.name || '',
+                    child.order_date || '',
+                    child.pv || '0',
+                    child.amount || '0',
+                    parentTracking,
+                    targetStatus === 'SHOPPY' ? 'Shop Pickup' : 'Pending'
+                ]);
+
+                if (parentTracking) {
+                    await db.query(`
+                        INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
+                        VALUES ($1, $2, $3, NOW())
+                        ON CONFLICT (order_no) DO UPDATE
+                        SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
+                    `, [child.order_no, parentTracking, child.member_id || null]);
+                }
+            }
+        }
+
+        const updatedAll = await getOrdersMasterWithTracking();
+        return res.json({
+            success: true,
+            msg: `Linked ${childRes.rows.length} order(s) with ${parent.order_no} (${parentTracking || 'same parcel'}).`,
+            orders: updatedAll.rows
+        });
+    } catch (err) {
+        console.error('Link With Order Error:', err);
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// 📡 V2: Live Stream to Fetch Missing Items, Mobile & Pincode in Batches
+router.get('/orders-v2/sync-details-stream', async (req, res) => {
+    const scope = req.query.scope === 'all' ? 'all' : 'pending';
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (res.flushHeaders) res.flushHeaders();
+
+    const sendEvent = (data) => {
+        try {
+            res.write(`data: ${JSON.stringify(data)}\n\n`);
+            if (res.flush) res.flush();
+        } catch (e) {}
+    };
+
+    sendEvent({ step: 'init', message: `Starting ${scope.toUpperCase()} order details enrichment (Items, Qty, Mobile, Pincode)...`, percent: 3 });
+
+    try {
+        await orderSyncBot.syncMissingOrderDetails({ scope, onProgress: sendEvent });
+    } catch (err) {
+        sendEvent({ step: 'error', message: err.message, error: err.message, percent: 100 });
+    } finally {
+        res.end();
+    }
+});
+
+router.post('/orders-v2/sync-details', async (req, res) => {
+    try {
+        const scope = req.body?.scope === 'all' ? 'all' : 'pending';
+        const limit = parseInt(req.body?.limit || '0', 10) || 0;
+        const result = await orderSyncBot.syncMissingOrderDetails({ scope, limit });
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
     }
 });
 

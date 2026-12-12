@@ -2,22 +2,32 @@
 <html lang="en" class="scroll-smooth overflow-x-hidden">
 <head>
     <%- include('../partials/head_meta') %>
-    <title>Order Master Repository - Avira Control Center</title>
+    <%
+        const curSection = (typeof activeSection !== 'undefined' && activeSection) ? activeSection : 'PENDING';
+        const SECTION_META = {
+            PENDING:      { title: '1. Pending Dispatch',  short: 'Pending Dispatch',  desc: 'Newly fetched orders waiting for dispatch & slip printing', icon: 'fa-clock text-amber-500' },
+            WAITING:      { title: '2. Waiting',           short: 'Waiting',           desc: 'Orders placed on hold / waiting before dispatch',           icon: 'fa-hourglass-half text-orange-500' },
+            DISPATCHED:   { title: '3. Dispatched Order',  short: 'Dispatched Order',  desc: 'Orders shipped via courier / India Post with tracking',     icon: 'fa-truck-fast text-emerald-600' },
+            SHOPPY:       { title: '4. Shoppy',            short: 'Shoppy',            desc: 'Shop Pickup / Shoppee counter orders',                     icon: 'fa-shop text-teal-600' },
+            RETURNED:     { title: '5. Returned Order',    short: 'Returned Order',    desc: 'Orders returned back for review or redispatch',            icon: 'fa-rotate-left text-rose-600' },
+            REDISPATCHED: { title: '6. Redispatched',      short: 'Redispatched',      desc: 'Returned orders shipped out again',                        icon: 'fa-paper-plane text-violet-600' },
+            ALL:          { title: 'All Orders',           short: 'All Orders',        desc: 'Complete order history across all sections',               icon: 'fa-layer-group text-slate-500' }
+        };
+        const meta = SECTION_META[curSection] || SECTION_META.PENDING;
+        const showTrackingCol = (curSection !== 'PENDING' && curSection !== 'WAITING');
+    %>
+    <title><%= meta.short %> - Avira Care Orders</title>
     <style>
         body {
             background-color: #f8fafc;
             color: #0f172a;
         }
 
-        .ref-card {
+        .clean-card {
             background: #ffffff;
             border: 1px solid #e2e8f0;
             border-radius: 1rem;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-        .ref-card:hover {
-            border-color: #cbd5e1;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
         }
 
         .ref-input {
@@ -25,14 +35,11 @@
             background-color: #ffffff;
             border: 1px solid #cbd5e1;
             border-radius: 0.75rem;
-            padding-top: 0.625rem;
-            padding-bottom: 0.625rem;
-            padding-left: 0.875rem;
-            padding-right: 0.875rem;
+            padding: 0.6rem 0.85rem;
             font-size: 0.8125rem;
             font-weight: 600;
             color: #0f172a;
-            transition: all 0.15s ease;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
             box-sizing: border-box;
         }
         .ref-input:focus {
@@ -40,6 +47,105 @@
             border-color: #2563eb;
             box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
         }
+
+        .sr-live-region {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+
+        /* Clean page-navigation bar for the separate Order sections */
+        .section-nav {
+            display: flex;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            gap: 0.25rem;
+            padding: 0.5rem 1rem;
+            background: #ffffff;
+            border-bottom: 1px solid #e2e8f0;
+            scrollbar-width: thin;
+        }
+        .section-nav-link {
+            position: relative;
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.5rem 0.85rem;
+            border-radius: 0.625rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #64748b;
+            text-decoration: none;
+            white-space: nowrap;
+            transition: background-color 0.15s ease, color 0.15s ease;
+        }
+        .section-nav-link:hover {
+            background: #f1f5f9;
+            color: #0f172a;
+        }
+        .section-nav-link[aria-current="page"] {
+            background: #eff6ff;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+            font-weight: 800;
+        }
+
+        /* Clean Sortable Table Header Buttons */
+        th.sortable-th { padding: 0 !important; }
+        .sort-header-btn {
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+            width: 100%;
+            min-height: 2.25rem;
+            padding: 0.65rem 0.75rem;
+            background: transparent;
+            border: none;
+            color: inherit;
+            font: inherit;
+            text-transform: inherit;
+            cursor: pointer;
+            text-align: left;
+            white-space: nowrap;
+        }
+        .sort-header-btn:hover { color: #2563eb; }
+        .sort-header-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+        th[aria-sort] .sort-header-btn { color: #1d4ed8; }
+        .sort-dir-icon::before {
+            content: "\f0dc";
+            font-family: "Font Awesome 6 Free";
+            font-weight: 900;
+            font-size: 10px;
+            color: #cbd5e1;
+        }
+        th[aria-sort="ascending"] .sort-dir-icon::before { content: "\f0de"; color: #2563eb; }
+        th[aria-sort="descending"] .sort-dir-icon::before { content: "\f0dd"; color: #2563eb; }
+
+        /* Native <dialog> modal scroll containment */
+        dialog.v2-dialog {
+            border: none;
+            padding: 0;
+            margin: auto;
+            background: transparent;
+            max-width: min(94vw, 42rem);
+            width: 100%;
+            border-radius: 1.25rem;
+        }
+        dialog.v2-dialog.v2-dialog--sm { max-width: min(94vw, 30rem); }
+        dialog.v2-dialog:modal { overscroll-behavior: contain; }
+        dialog.v2-dialog::backdrop {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(3px);
+            overflow: hidden;
+            overscroll-behavior: contain;
+        }
+
+        .orders-table-wrap { overflow-x: auto; max-inline-size: 100%; }
+        .orders-table-wrap:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
     </style>
 </head>
 <body class="bg-slate-50 min-h-screen font-sans antialiased text-slate-800 w-full overflow-x-hidden block">
@@ -48,714 +154,754 @@
 
     <div class="w-full lg:pl-64 min-h-screen flex flex-col justify-between box-border min-w-0">
 
-        <!-- 🧭 Top Navigation Header -->
-        <header class="bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex justify-between items-center sticky top-0 z-40 w-full">
+        <!-- 🧭 Top Header -->
+        <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex justify-between items-center sticky top-0 z-40 w-full">
             <div class="flex items-center gap-2 min-w-0">
                 <button type="button" onclick="toggleSidebar()" class="p-1.5 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 transition-all flex items-center justify-center cursor-pointer mr-1" title="Toggle Sidebar">
                     <i class="fa-solid fa-bars text-sm"></i>
                 </button>
-                <i class="fa-solid fa-file-invoice text-blue-600 flex-shrink-0"></i>
-                <span class="text-xs font-bold text-slate-500 uppercase tracking-wider truncate">Orders / Order Master Repository</span>
+                <i class="fa-solid <%= meta.icon %> flex-shrink-0"></i>
+                <span class="text-xs font-bold text-slate-500 uppercase tracking-wider truncate">Orders / <%= meta.short %></span>
             </div>
-            <div class="flex items-center gap-2.5 sm:gap-3 flex-shrink-0 ml-2">
+            <div class="flex items-center gap-2.5 flex-shrink-0 ml-2">
                 <div class="text-right hidden sm:block">
                     <p class="text-xs font-bold text-slate-800">Avira Admin</p>
-                    <p class="text-[9px] font-bold text-blue-600 uppercase tracking-widest">Active Workspace</p>
+                    <p class="text-[9px] font-bold text-blue-600 uppercase tracking-widest">Version 2</p>
                 </div>
-                <div class="h-8 w-8 bg-blue-50 rounded-full flex items-center justify-center text-blue-600 border border-blue-200 font-bold text-xs shadow-2xs">A</div>
+                <div class="h-8 w-8 bg-blue-50 rounded-full flex items-center justify-center text-blue-600 border border-blue-200 font-bold text-xs">A</div>
             </div>
         </header>
 
-        <main class="flex-grow w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-4 sm:py-6 space-y-4 sm:space-y-6 box-border">
+        <main class="flex-grow w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4 box-border">
 
-            <!-- 🤖 Avira Admin Live Sync Minimal Console -->
-            <div class="ref-card px-4 sm:px-6 py-3.5 border border-slate-200/90 shadow-xs bg-white rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3">
-                
-                <div class="flex items-center gap-3 min-w-0">
-                    <div class="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 border border-blue-200 flex items-center justify-center text-sm font-bold shadow-2xs flex-shrink-0">
-                        <i class="fa-solid fa-arrows-rotate"></i>
-                    </div>
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-2 flex-wrap">
-                            <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight">Avira Live Order Sync</h1>
-                            <span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">Incremental Safe Pull</span>
-                        </div>
-                        <p class="text-[11px] text-slate-500 font-medium truncate mt-0.5">Direct sync with <span class="font-mono text-blue-600 font-semibold">https://aviraglobal.in</span> • Existing records safely preserved</p>
-                    </div>
+            <!-- 🤖 Live Sync Toolbar -->
+            <div class="clean-card px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <h1 class="text-base font-black text-slate-900 tracking-tight flex items-center gap-2">
+                        <i class="fa-solid <%= meta.icon %>"></i>
+                        <span><%= meta.title %></span>
+                    </h1>
+                    <p class="text-xs text-slate-500 mt-0.5"><%= meta.desc %></p>
                 </div>
 
-                <!-- Minimal Action Bar: Minimal Auto-Sync Pill + Sync New Orders -->
-                <div class="flex items-center gap-2.5 flex-wrap flex-shrink-0">
-                    
-                    <!-- ⚡ Minimal Auto-Sync Toggle Pill -->
-                    <div class="inline-flex items-center gap-2 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 px-3 py-1.5 rounded-xl shadow-2xs transition-all">
+                <div class="flex items-center gap-2 flex-wrap flex-shrink-0">
+                    <!-- Auto-Sync Pill -->
+                    <div class="inline-flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
                         <span id="autoSyncBadge" class="inline-flex items-center gap-1.5 text-[11px] font-bold <%= (syncStatus && syncStatus.isAutoSyncEnabled === false) ? 'text-amber-700' : 'text-emerald-700' %>">
                             <span id="autoSyncDot" class="h-2 w-2 rounded-full <%= (syncStatus && syncStatus.isAutoSyncEnabled === false) ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse' %>"></span>
-                            <span id="autoSyncBadgeText"><%= (syncStatus && syncStatus.isAutoSyncEnabled === false) ? 'Auto-Sync Paused' : 'Auto-Sync Active (5m)' %></span>
+                            <span id="autoSyncBadgeText"><%= (syncStatus && syncStatus.isAutoSyncEnabled === false) ? 'Auto-Sync Paused' : 'Auto-Sync (5m)' %></span>
                         </span>
                         <div class="h-3.5 w-px bg-slate-200"></div>
-                        <button type="button" id="btnToggleAutoSync" class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-blue-600 transition-colors cursor-pointer" title="Toggle Auto-Sync">
+                        <button type="button" id="btnToggleAutoSync" class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-blue-600 cursor-pointer">
                             <i id="toggleSyncIcon" class="fa-solid <%= (syncStatus && syncStatus.isAutoSyncEnabled === false) ? 'fa-play text-emerald-600' : 'fa-pause text-amber-600' %> text-[9px]"></i>
                             <span id="toggleSyncText"><%= (syncStatus && syncStatus.isAutoSyncEnabled === false) ? 'Resume' : 'Pause' %></span>
                         </button>
                     </div>
 
-                    <!-- 🚀 Sync New Orders Action Button -->
-                    <button type="button" id="btnSyncNew" class="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs py-2 px-4 rounded-xl shadow-xs hover:shadow transition-all cursor-pointer uppercase tracking-wider">
+                    <!-- Sync Pending Details (for older Pending orders missing items/mobile/pincode) -->
+                    <button type="button" id="btnSyncDetailsPending"
+                            class="inline-flex items-center gap-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs py-2 px-3.5 rounded-xl transition-all cursor-pointer"
+                            title="Fetches Item Name, Qty, Mobile & Pincode for older Pending orders that do not have details yet">
+                        <i class="fa-solid fa-boxes-stacked text-xs"></i>
+                        <span>Sync Pending Details</span>
+                    </button>
+
+                    <!-- Sync New Orders -->
+                    <button type="button" id="btnSyncNew"
+                            class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2 px-4 rounded-xl shadow-xs transition-all cursor-pointer"
+                            title="Fetches brand-new orders from Avira Global into Pending Dispatch along with Item Name, Qty, Mobile & Pincode">
                         <i class="fa-solid fa-bolt text-xs"></i>
                         <span>Sync New Orders</span>
                     </button>
-
                 </div>
-
             </div>
 
-            <!-- Orders Table Card -->
-            <div class="ref-card overflow-hidden w-full bg-white border border-slate-200">
-                <div class="px-4 sm:px-6 py-3.5 bg-slate-50/80 border-b border-slate-200 flex justify-between items-center flex-wrap gap-3">
-                    <div class="flex items-center gap-3">
-                        <h2 class="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2">
-                            <i class="fa-solid fa-list text-blue-600"></i> Permanent Order Repository
-                        </h2>
-                        <span id="ordersCounter" class="bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-bold px-3 py-0.5 rounded-full"><%= orders ? orders.length : 0 %> Records Saved</span>
+            <!-- 📦 Main Orders Table Card -->
+            <div class="clean-card overflow-hidden w-full">
+
+                <!-- 1️⃣ Separate Section Page Links (with live counts) -->
+                <nav aria-label="Order Sections" class="section-nav">
+                    <a href="/admin/orders/pending" class="section-nav-link" <%= curSection === 'PENDING' ? 'aria-current="page"' : '' %>>
+                        <span>1. Pending</span>
+                        <span id="count-PENDING" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">0</span>
+                    </a>
+                    <a href="/admin/orders/waiting" class="section-nav-link" <%= curSection === 'WAITING' ? 'aria-current="page"' : '' %>>
+                        <span>2. Waiting</span>
+                        <span id="count-WAITING" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-orange-100 text-orange-800">0</span>
+                    </a>
+                    <a href="/admin/orders/dispatched" class="section-nav-link" <%= curSection === 'DISPATCHED' ? 'aria-current="page"' : '' %>>
+                        <span>3. Dispatched</span>
+                        <span id="count-DISPATCHED" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">0</span>
+                    </a>
+                    <a href="/admin/orders/shoppy" class="section-nav-link" <%= curSection === 'SHOPPY' ? 'aria-current="page"' : '' %>>
+                        <span>4. Shoppy</span>
+                        <span id="count-SHOPPY" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-800">0</span>
+                    </a>
+                    <a href="/admin/orders/returned" class="section-nav-link" <%= curSection === 'RETURNED' ? 'aria-current="page"' : '' %>>
+                        <span>5. Returned</span>
+                        <span id="count-RETURNED" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800">0</span>
+                    </a>
+                    <a href="/admin/orders/redispatched" class="section-nav-link" <%= curSection === 'REDISPATCHED' ? 'aria-current="page"' : '' %>>
+                        <span>6. Redispatched</span>
+                        <span id="count-REDISPATCHED" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-violet-100 text-violet-800">0</span>
+                    </a>
+                    <a href="/admin/orders/all" class="section-nav-link ml-auto" <%= curSection === 'ALL' ? 'aria-current="page"' : '' %>>
+                        <span>All</span>
+                        <span id="count-ALL" class="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-700">0</span>
+                    </a>
+                </nav>
+
+                <!-- 2️⃣ Clean Search & Show Bar -->
+                <div class="px-4 sm:px-5 py-3 bg-slate-50/60 border-b border-slate-200 flex justify-between items-center flex-wrap gap-3">
+                    <div class="flex items-center gap-2">
+                        <span id="ordersCounter" class="text-xs font-bold text-slate-600">0 orders</span>
                     </div>
 
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <!-- Search Box -->
+                    <div class="flex items-center gap-2.5 flex-wrap">
                         <div class="relative">
-                            <i class="fa-solid fa-search absolute left-3 top-2.5 text-slate-400 text-xs"></i>
-                            <input type="text" id="orderSearchInput" oninput="applyFilterAndSort()" placeholder="Filter orders..." class="pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500 w-44 sm:w-56">
+                            <i class="fa-solid fa-search absolute left-3 top-2.5 text-slate-400 text-xs" aria-hidden="true"></i>
+                            <input type="text" id="orderSearchInput" aria-label="Search orders" placeholder="Search order, name, mobile, pin, item..." class="pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-500 w-56 sm:w-72">
                         </div>
 
-                        <!-- 🔢 Page Size Selector Buttons (10, 25, 50, 100, ALL) -->
                         <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
-                            <span class="text-[10px] uppercase font-black tracking-wider text-slate-400 px-1">Show:</span>
-                            <button type="button" onclick="setOrdersPageSize(10)" id="pageSizeBtn-10" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all text-slate-600 hover:text-blue-600 cursor-pointer">10</button>
-                            <button type="button" onclick="setOrdersPageSize(25)" id="pageSizeBtn-25" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all text-slate-600 hover:text-blue-600 cursor-pointer">25</button>
-                            <button type="button" onclick="setOrdersPageSize(50)" id="pageSizeBtn-50" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all bg-white text-blue-600 shadow-xs cursor-pointer">50</button>
-                            <button type="button" onclick="setOrdersPageSize(100)" id="pageSizeBtn-100" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all text-slate-600 hover:text-blue-600 cursor-pointer">100</button>
-                            <button type="button" onclick="setOrdersPageSize('ALL')" id="pageSizeBtn-ALL" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all text-slate-600 hover:text-blue-600 cursor-pointer">ALL</button>
+                            <span class="text-[10px] uppercase font-bold text-slate-400 px-1.5">Show</span>
+                            <button type="button" onclick="setOrdersPageSize(25)" id="pageSizeBtn-25" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-bold rounded-lg text-slate-600 hover:text-blue-600 cursor-pointer">25</button>
+                            <button type="button" onclick="setOrdersPageSize(50)" id="pageSizeBtn-50" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white text-blue-600 shadow-xs cursor-pointer">50</button>
+                            <button type="button" onclick="setOrdersPageSize(100)" id="pageSizeBtn-100" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-bold rounded-lg text-slate-600 hover:text-blue-600 cursor-pointer">100</button>
+                            <button type="button" onclick="setOrdersPageSize('ALL')" id="pageSizeBtn-ALL" class="orders-page-size-btn px-2.5 py-1 text-[11px] font-bold rounded-lg text-slate-600 hover:text-blue-600 cursor-pointer">ALL</button>
                         </div>
+                    </div>
+                </div>
 
-                        <!-- Copy Tracking IDs Button -->
-                        <button id="btnCopyAllTrackings" type="button" onclick="copyMasterTrackingNumbers()" 
-                                class="inline-flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs px-3.5 py-1.5 rounded-xl transition-all cursor-pointer shadow-2xs" title="Copy tracking numbers for bulk India Post tracking">
-                            <i class="fa-regular fa-copy text-emerald-600" id="copyMasterIcon"></i>
-                            <span id="copyMasterText">Copy Tracking IDs</span>
+                <!-- 3️⃣ Sticky Bulk Selection Bar -->
+                <div id="bulkActionBar" class="hidden sticky top-14 z-30 px-4 sm:px-5 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800">
+                    <div class="flex items-center gap-2 text-xs font-bold">
+                        <span class="bg-blue-600 text-white px-2.5 py-0.5 rounded-full font-black" id="selectedCountBadge">0</span>
+                        <span>selected</span>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <button type="button" id="btnBulkPrintSlips" class="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs px-3.5 py-1.5 rounded-lg cursor-pointer">
+                            <i class="fa-solid fa-print"></i> Print Slips
                         </button>
-
-                        <!-- Bulk Shoppee Button (Appears on row selection) -->
-                        <button id="btnBulkShoppee" type="button" class="hidden bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-3.5 py-1.5 rounded-xl transition-all shadow cursor-pointer uppercase tracking-wider items-center gap-1.5">
-                            <i class="fa-solid fa-shop"></i> Shoppee (<span id="selectedShoppeeCount">0</span>)
+                        <button type="button" data-bulk-status="PENDING" class="btn-bulk-status inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Pending
                         </button>
-
-                        <!-- Bulk Delete Button (Appears on row selection) -->
-                        <button id="btnBulkDelete" type="button" class="hidden bg-rose-600 hover:bg-rose-700 text-white font-black text-xs px-3.5 py-1.5 rounded-xl transition-all shadow cursor-pointer uppercase tracking-wider items-center gap-1.5">
-                            <i class="fa-solid fa-trash"></i> Delete Selected (<span id="selectedCount">0</span>)
+                        <button type="button" data-bulk-status="WAITING" class="btn-bulk-status inline-flex items-center gap-1.5 bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Waiting
+                        </button>
+                        <button type="button" data-bulk-status="DISPATCHED" class="btn-bulk-status inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Dispatched
+                        </button>
+                        <button type="button" id="btnBulkShoppee" class="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Shoppy
+                        </button>
+                        <button type="button" id="btnBulkWithOrder" class="inline-flex items-center gap-1.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            With Order
+                        </button>
+                        <button type="button" data-bulk-status="RETURNED" class="btn-bulk-status inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Returned
+                        </button>
+                        <button type="button" data-bulk-status="REDISPATCHED" class="btn-bulk-status inline-flex items-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Redispatched
+                        </button>
+                        <button type="button" id="btnBulkDelete" class="inline-flex items-center gap-1.5 bg-slate-700 hover:bg-rose-700 text-rose-200 hover:text-white font-bold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            Delete
+                        </button>
+                        <button type="button" id="btnClearSelection" class="bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs px-2.5 py-1.5 rounded-lg cursor-pointer">
+                            Clear
                         </button>
                     </div>
                 </div>
 
-                <div class="overflow-x-auto w-full">
-                    <table class="w-full text-left border-collapse text-xs whitespace-nowrap min-w-[980px]">
+                <!-- 4️⃣ Clean, Uncluttered Orders Table -->
+                <div role="status" id="tableSortStatus" class="sr-live-region"></div>
+
+                <div tabindex="0" role="region" aria-labelledby="ordersTableCaption" class="orders-table-wrap w-full">
+                    <table id="ordersDataTable" class="w-full text-left border-collapse text-[13px]">
+                        <caption id="ordersTableCaption" class="sr-live-region"><%= meta.title %></caption>
                         <thead>
-                            <tr class="bg-slate-100/70 border-b border-slate-200 text-slate-500 font-extrabold uppercase text-[10px] select-none">
-                                <th class="py-3 px-3 text-center w-10">
-                                    <input type="checkbox" id="selectAllCheckbox" class="rounded text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer">
+                            <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[11px] tracking-wide select-none">
+                                <th scope="col" class="py-2.5 px-3 text-center w-10">
+                                    <input type="checkbox" id="selectAllCheckbox" aria-label="Select all orders on page" class="rounded text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer">
                                 </th>
-                                <th class="py-3 px-3 w-12 text-center cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('seq')" title="Click to sort by Sequence">
-                                    <div class="flex items-center justify-center gap-1">
-                                        <span>#</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-seq"></i>
-                                    </div>
+                                <th scope="col" class="sortable-th" data-col="order_no" data-type="order_no" aria-sort="descending">
+                                    <button type="button" class="sort-header-btn" aria-description="Sortable">
+                                        <span>Order</span>
+                                        <span class="sort-dir-icon" aria-hidden="true"></span>
+                                    </button>
                                 </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('order_no')" title="Click to sort by Order No">
-                                    <div class="flex items-center gap-1">
-                                        <span>Order No</span>
-                                        <i class="fa-solid fa-sort-down text-[10px] text-blue-600" id="sortIcon-order_no"></i>
-                                    </div>
+                                <th scope="col" class="sortable-th" data-col="name" data-type="text">
+                                    <button type="button" class="sort-header-btn" aria-description="Sortable">
+                                        <span>Member & Contact</span>
+                                        <span class="sort-dir-icon" aria-hidden="true"></span>
+                                    </button>
                                 </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('tracking_no')" title="Click to sort by Tracking Number">
-                                    <div class="flex items-center gap-1">
-                                        <span>Tracking Number</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-tracking_no"></i>
-                                    </div>
-                                </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('dispatch_date')" title="Click to sort by Dispatch Date">
-                                    <div class="flex items-center gap-1">
-                                        <span>Dispatch & Consignment</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-dispatch_date"></i>
-                                    </div>
-                                </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('order_date')" title="Click to sort by Order Date">
-                                    <div class="flex items-center gap-1">
-                                        <span>Ordered Date</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-order_date"></i>
-                                    </div>
-                                </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('member_id')" title="Click to sort by Member ID">
-                                    <div class="flex items-center gap-1">
-                                        <span>Member ID</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-member_id"></i>
-                                    </div>
-                                </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('name')" title="Click to sort by Customer Name">
-                                    <div class="flex items-center gap-1">
-                                        <span>Customer Name</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-name"></i>
-                                    </div>
-                                </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('pv')" title="Click to sort by Total PV">
-                                    <div class="flex items-center gap-1">
-                                        <span>Total PV</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-pv"></i>
-                                    </div>
-                                </th>
-                                <th class="py-3 px-4 cursor-pointer hover:text-blue-600 transition-colors" onclick="sortOrdersBy('amount')" title="Click to sort by Amount">
-                                    <div class="flex items-center gap-1">
+                                <th scope="col" class="py-2.5 px-3">Items (Qty)</th>
+                                <th scope="col" class="sortable-th" data-col="amount" data-type="number">
+                                    <button type="button" class="sort-header-btn" aria-description="Sortable">
                                         <span>Amount</span>
-                                        <i class="fa-solid fa-sort text-[10px] text-slate-300" id="sortIcon-amount"></i>
-                                    </div>
+                                        <span class="sort-dir-icon" aria-hidden="true"></span>
+                                    </button>
                                 </th>
-                                <th class="py-3 px-4 text-center w-36">Actions</th>
+                                <% if (showTrackingCol) { %>
+                                <th scope="col" class="sortable-th" data-col="tracking_no" data-type="text">
+                                    <button type="button" class="sort-header-btn" aria-description="Sortable">
+                                        <span><%= curSection === 'SHOPPY' ? 'Pickup' : 'Tracking' %></span>
+                                        <span class="sort-dir-icon" aria-hidden="true"></span>
+                                    </button>
+                                </th>
+                                <% } %>
+                                <th scope="col" class="py-2.5 px-3 text-center">Move</th>
+                                <th scope="col" class="py-2.5 px-3 text-center">Slip</th>
+                                <th scope="col" class="py-2.5 px-3 text-center w-20">Actions</th>
                             </tr>
                         </thead>
-                        <tbody id="ordersTableBody" class="divide-y divide-slate-100 font-medium text-slate-700">
-                            <!-- Populated dynamically via renderPaginatedTable() -->
+                        <tbody id="ordersTableBody" class="divide-y divide-slate-100 text-slate-700">
+                            <!-- Populated dynamically -->
                         </tbody>
                     </table>
                 </div>
 
-                <!-- 50 Records Per Page / Show All Toolbar -->
-                <div id="paginationBar" class="px-4 sm:px-6 py-3.5 bg-slate-50/90 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3">
-                    <div class="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                        Showing <span id="pageStart" class="font-bold text-slate-800">0</span> to <span id="pageEnd" class="font-bold text-slate-800">0</span> of <span id="totalRecordsCount" class="font-bold text-slate-900">0</span> orders
-                        <span id="pageModeBadge" class="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold ml-1">50 per page</span>
+                <!-- 5️⃣ Pagination Bar -->
+                <div id="paginationBar" class="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3">
+                    <div class="text-xs text-slate-500 font-medium">
+                        Showing <span id="pageStart" class="font-bold text-slate-800">0</span> to <span id="pageEnd" class="font-bold text-slate-800">0</span> of <span id="totalRecordsCount" class="font-bold text-slate-900">0</span>
                     </div>
 
-                    <div id="paginationControlsGroup" class="flex items-center gap-1.5 flex-wrap justify-center">
-                        <button type="button" id="btnFirstPage" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs" title="First Page">
-                            <i class="fa-solid fa-angles-left"></i>
-                        </button>
-                        <button type="button" id="btnPrevPage" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 shadow-2xs">
-                            <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
-                        </button>
-                        
-                        <div id="pagePillsContainer" class="flex items-center gap-1">
-                            <!-- Page number buttons injected dynamically -->
-                        </div>
-
-                        <button type="button" id="btnNextPage" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 shadow-2xs">
-                            Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
-                        </button>
-                        <button type="button" id="btnLastPage" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs" title="Last Page">
-                            <i class="fa-solid fa-angles-right"></i>
-                        </button>
+                    <div class="flex items-center gap-1.5 flex-wrap justify-center">
+                        <button type="button" id="btnFirstPage" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold disabled:opacity-40 cursor-pointer" title="First Page"><i class="fa-solid fa-angles-left"></i></button>
+                        <button type="button" id="btnPrevPage" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold disabled:opacity-40 cursor-pointer">Prev</button>
+                        <div id="pagePillsContainer" class="flex items-center gap-1"></div>
+                        <button type="button" id="btnNextPage" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold disabled:opacity-40 cursor-pointer">Next</button>
+                        <button type="button" id="btnLastPage" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold disabled:opacity-40 cursor-pointer" title="Last Page"><i class="fa-solid fa-angles-right"></i></button>
                     </div>
 
-                    <div class="text-xs font-bold text-slate-600">
-                        Page <span id="currentPageNum" class="text-blue-600 font-black">1</span> of <span id="totalPagesNum" class="text-slate-800 font-black">1</span>
+                    <div class="text-xs font-semibold text-slate-600">
+                        Page <span id="currentPageNum" class="text-blue-600 font-bold">1</span> / <span id="totalPagesNum">1</span>
                     </div>
                 </div>
-
             </div>
 
         </main>
 
-        <footer class="bg-white border-t border-slate-200 py-3 text-center text-xs font-semibold text-slate-400 mt-6 w-full overflow-hidden">
+        <footer class="bg-white border-t border-slate-200 py-3 text-center text-xs font-semibold text-slate-400 mt-6 w-full">
             &copy; 2026 Avira LifeCare. All rights reserved.
         </footer>
     </div>
 
-    <!-- Edit Order Modal (Corporate Clean Look) -->
-    <div id="editOrderModal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
-        <div class="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-200 overflow-hidden">
+    <!-- ✏️ Native <dialog>: Edit Order Modal -->
+    <dialog id="editOrderDialog" class="v2-dialog v2-dialog--sm" closedby="any" aria-labelledby="editDialogTitle">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
             <div class="bg-slate-900 px-5 py-3.5 text-white flex justify-between items-center">
-                <h3 class="text-xs font-bold uppercase tracking-wider flex items-center gap-2">
-                    <i class="fa-solid fa-pen-to-square text-amber-400"></i> Edit Order Record
-                </h3>
-                <button type="button" id="btnCloseOrderModal" class="text-slate-400 hover:text-white font-bold text-lg cursor-pointer">&times;</button>
+                <h1 id="editDialogTitle" class="text-xs font-bold uppercase tracking-wider flex items-center gap-2">
+                    <i class="fa-solid fa-pen-to-square text-amber-400"></i> Edit Order
+                </h1>
+                <button type="button" data-dialog-close="editOrderDialog" class="text-slate-400 hover:text-white font-bold text-lg cursor-pointer px-1" aria-label="Close">&times;</button>
             </div>
-            
+
             <form id="editOrderForm" class="p-5 space-y-3.5 text-xs">
                 <input type="hidden" id="editOrderId">
+                <input type="hidden" id="editWithOrderNo">
 
                 <div class="grid grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Order Date</label>
+                        <label for="editOrderDate" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Order Date</label>
                         <input type="text" id="editOrderDate" required class="ref-input">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Member ID (AV + Digits)</label>
+                        <label for="editMemberId" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Member ID</label>
                         <input type="text" id="editMemberId" required maxlength="8" placeholder="AV12345" oninput="formatMemberIdInput(this)" class="ref-input font-mono uppercase text-blue-700 font-bold">
                     </div>
                 </div>
 
                 <div>
-                    <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Customer Full Name</label>
+                    <label for="editName" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Customer Name</label>
                     <input type="text" id="editName" required class="ref-input uppercase">
                 </div>
 
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-3 gap-3">
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Total PV</label>
+                        <label for="editPv" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">PV</label>
                         <input type="text" id="editPv" required class="ref-input font-mono">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Amount (₹)</label>
+                        <label for="editAmount" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Amount (₹)</label>
                         <input type="text" id="editAmount" required class="ref-input font-mono font-bold">
+                    </div>
+                    <div>
+                        <label for="editDispatchStatus" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Section</label>
+                        <select id="editDispatchStatus" class="ref-input font-bold">
+                            <option value="">Auto</option>
+                            <option value="PENDING">Pending Dispatch</option>
+                            <option value="WAITING">Waiting</option>
+                            <option value="DISPATCHED">Dispatched</option>
+                            <option value="SHOPPY">Shoppy</option>
+                            <option value="RETURNED">Returned</option>
+                            <option value="REDISPATCHED">Redispatched</option>
+                        </select>
                     </div>
                 </div>
 
                 <div>
-                    <label class="block text-[10px] font-bold text-slate-500 uppercase mb-1 flex items-center justify-between">
-                        <span>Tracking Number <span class="text-slate-400 font-normal lowercase">(optional)</span></span>
-                        <span class="text-[9px] text-slate-400">Leave blank for Pending Dispatch</span>
-                    </label>
-                    <div class="relative flex items-center">
-                        <input type="text" id="editTrackingNo" placeholder="Enter tracking no or click Shop Pickup / With..." class="ref-input font-mono uppercase font-bold">
-                    </div>
+                    <label for="editTrackingNo" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tracking Number</label>
+                    <input type="text" id="editTrackingNo" autofocus placeholder="Tracking no, SHOP PICKUP, or With..." class="ref-input font-mono uppercase font-bold">
 
-                    <!-- Quick Action Buttons for Tracking -->
                     <div class="flex items-center gap-1.5 mt-2 flex-wrap">
-                        <button type="button" onclick="setEditTrackingShoppee()" 
-                                class="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg cursor-pointer transition-colors flex items-center gap-1"
-                                title="Set as Shop Pickup (Shoppee)">
-                            <i class="fa-solid fa-shop text-[9px]"></i> Shop Pickup
-                        </button>
-                        <button type="button" id="btnOpenWithSelector" onclick="toggleWithSelector()" 
-                                class="text-[10px] font-extrabold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-300 px-2.5 py-1 rounded-lg cursor-pointer transition-colors flex items-center gap-1 shadow-2xs"
-                                title="Link with another parcel/order (Shipped Together)">
-                            <i class="fa-solid fa-link text-[9px]"></i> With...
-                        </button>
-                        <button type="button" onclick="clearEditTracking()" 
-                                class="text-[10px] font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg cursor-pointer transition-colors"
-                                title="Clear tracking (Pending Dispatch)">
-                            <i class="fa-solid fa-xmark text-[9px]"></i> Clear
-                        </button>
+                        <button type="button" onclick="setEditTrackingShoppee()" class="text-[10px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg cursor-pointer">Shoppy Pickup</button>
+                        <button type="button" id="btnOpenWithSelector" onclick="toggleWithSelector()" class="text-[10px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-lg cursor-pointer">With...</button>
+                        <button type="button" onclick="clearEditTracking()" class="text-[10px] font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg cursor-pointer">Clear</button>
                     </div>
 
-                    <!-- 📦 With Parcel / Order Selector Popover -->
-                    <div id="withSelectorContainer" class="hidden mt-2.5 p-3 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-2">
+                    <div id="withSelectorContainer" class="hidden mt-2.5 p-3 bg-purple-50/70 border border-purple-200 rounded-xl space-y-2">
                         <div class="flex items-center justify-between">
-                            <span class="text-[10px] font-black uppercase text-purple-900 flex items-center gap-1.5">
-                                <i class="fa-solid fa-link text-purple-600"></i> Select Parcel / Order Shipped Together:
-                            </span>
+                            <span class="text-[10px] font-bold uppercase text-purple-900">Select Order Shipped Together</span>
                             <button type="button" onclick="toggleWithSelector(false)" class="text-slate-400 hover:text-slate-700 text-xs cursor-pointer font-bold px-1">&times;</button>
                         </div>
-                        <div class="relative">
-                            <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
-                            <input type="text" id="withSearchInput" oninput="filterWithOrders(this.value)" placeholder="Search Order No, Tracking, Member or Name..." 
-                                   class="w-full pl-7 pr-3 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-purple-500">
-                        </div>
-                        <div id="withOrdersList" class="max-h-48 overflow-y-auto divide-y divide-slate-100 bg-white rounded-xl border border-slate-200 text-xs">
-                            <!-- Populated dynamically via populateWithOrdersList() -->
-                        </div>
+                        <input type="text" id="withSearchInput" aria-label="Search parcel or order shipped together" oninput="filterWithOrders(this.value)" placeholder="Search Order No, Tracking, Member..." class="w-full px-3 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium focus:outline-none focus:border-purple-500">
+                        <div id="withOrdersList" class="max-h-44 overflow-y-auto divide-y divide-slate-100 bg-white rounded-lg border border-slate-200 text-xs"></div>
                     </div>
                 </div>
 
                 <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                    <button type="button" id="btnCancelOrderModal" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer transition-all">Cancel</button>
-                    <button type="submit" id="btnSaveOrderEdit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black uppercase tracking-wider shadow cursor-pointer transition-all">Save Changes</button>
+                    <button type="button" data-dialog-close="editOrderDialog" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer">Cancel</button>
+                    <button type="submit" id="btnSaveOrderEdit" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow cursor-pointer">Save</button>
                 </div>
             </form>
         </div>
-    </div>
+    </dialog>
 
-    <!-- 🚀 Live Sync Progress Modal (Real-Time Terminal, Steps & Progress Bar) -->
-    <div id="syncProgressModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs hidden transition-opacity">
-        <div class="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden text-slate-800 flex flex-col animate-in fade-in zoom-in-95 duration-200">
-            
-            <!-- Modal Header -->
+    <!-- 🔄 Native <dialog>: Move Between Sections Modal -->
+    <dialog id="statusActionDialog" class="v2-dialog v2-dialog--sm" closedby="any" aria-labelledby="statusDialogTitle">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="bg-slate-900 px-5 py-3.5 text-white flex justify-between items-center">
+                <h1 id="statusDialogTitle" class="text-xs font-bold uppercase tracking-wider">Move Order</h1>
+                <button type="button" data-dialog-close="statusActionDialog" class="text-slate-400 hover:text-white font-bold text-lg cursor-pointer px-1" aria-label="Close">&times;</button>
+            </div>
+
+            <form id="statusActionForm" class="p-5 space-y-3.5 text-xs">
+                <input type="hidden" id="statusTargetIds">
+                <input type="hidden" id="statusTargetState">
+
+                <div id="statusActionSummary" class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-700 font-semibold"></div>
+
+                <div id="statusTrackingFieldWrap">
+                    <label for="statusTrackingInput" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tracking Number (Optional)</label>
+                    <input type="text" id="statusTrackingInput" autofocus placeholder="e.g. EG123456789IN" class="ref-input font-mono uppercase font-bold">
+                </div>
+
+                <div>
+                    <label for="statusNoteInput" class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Note (Optional)</label>
+                    <input type="text" id="statusNoteInput" placeholder="Reason or note..." class="ref-input">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button type="button" data-dialog-close="statusActionDialog" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer">Cancel</button>
+                    <button type="submit" id="btnConfirmStatusAction" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow cursor-pointer">Confirm</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+
+    <!-- 🔗 Native <dialog>: Link Pending Order With Existing Order (Same Address / Same Tracking) -->
+    <dialog id="withOrderDialog" class="v2-dialog" closedby="any" aria-labelledby="withDialogTitle">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="bg-slate-900 px-5 py-3.5 text-white flex justify-between items-center">
+                <h1 id="withDialogTitle" class="text-xs font-bold uppercase tracking-wider flex items-center gap-2">
+                    <i class="fa-solid fa-link text-purple-400"></i> Link With Order (Same Address / Tracking)
+                </h1>
+                <button type="button" data-dialog-close="withOrderDialog" class="text-slate-400 hover:text-white font-bold text-lg cursor-pointer px-1" aria-label="Close">&times;</button>
+            </div>
+
+            <div class="p-5 space-y-3 text-xs">
+                <input type="hidden" id="withModalChildIds">
+                <div id="withModalSummary" class="bg-purple-50 border border-purple-200 rounded-xl p-3 text-purple-950 font-semibold"></div>
+
+                <div class="relative">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-400 text-xs" aria-hidden="true"></i>
+                    <input type="text" id="withModalSearchInput" autofocus aria-label="Search primary order to ship with" oninput="renderWithDialogList()" placeholder="Search primary Order No, Name, Member ID, Mobile, Pincode, or Tracking..." class="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-purple-500">
+                </div>
+
+                <div id="withModalList" class="max-h-80 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white"></div>
+
+                <div class="flex justify-between items-center pt-1 text-[11px] text-slate-500">
+                    <span>Selected order moves out of Pending with the same tracking number.</span>
+                    <button type="button" data-dialog-close="withOrderDialog" class="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- 🚀 Native <dialog>: Live Sync Progress Modal -->
+    <dialog id="syncProgressDialog" class="v2-dialog" closedby="closerequest" aria-labelledby="modalTitle">
+        <div class="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full overflow-hidden text-slate-800 flex flex-col">
             <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
                 <div class="flex items-center gap-3">
                     <div id="modalIconWrap" class="h-9 w-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-sm border border-blue-200">
                         <i class="fa-solid fa-rotate fa-spin" id="modalSpinner"></i>
                     </div>
                     <div>
-                        <h3 id="modalTitle" class="text-sm font-black tracking-wide text-slate-900">Avira Live Sync in Progress</h3>
-                        <p id="modalSubtitle" class="text-[11px] text-slate-500 font-medium">Communicating with https://aviraglobal.in/AVGControl</p>
+                        <h1 id="modalTitle" class="text-sm font-black text-slate-900">Syncing Orders</h1>
+                        <p class="text-[11px] text-slate-500">https://aviraglobal.in/AVGControl</p>
                     </div>
                 </div>
-                <button type="button" id="btnSyncModalClose" class="h-8 w-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-xs transition-colors cursor-pointer hidden">
+                <button type="button" id="btnSyncModalClose" data-dialog-close="syncProgressDialog" class="h-8 w-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs cursor-pointer hidden" aria-label="Close">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
 
-            <!-- Modal Body -->
             <div class="p-6 space-y-4">
-                
-                <!-- Current Step Headline -->
                 <div class="flex items-center justify-between text-xs font-bold text-slate-700">
-                    <span id="syncCurrentStep" class="flex items-center gap-2">
-                        <span class="h-2 w-2 rounded-full bg-blue-600 animate-pulse"></span>
-                        <span id="syncStepText">Initializing connection...</span>
-                    </span>
+                    <span id="syncStepText">Connecting...</span>
                     <span id="syncPercentText" class="font-mono text-blue-600 font-black">0%</span>
                 </div>
-
-                <!-- Animated Progress Bar -->
-                <div class="w-full bg-slate-100 rounded-full h-3 overflow-hidden p-0.5 border border-slate-200">
-                    <div id="syncProgressBar" class="h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transition-all duration-300 ease-out shadow-xs" style="width: 0%"></div>
+                <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden border border-slate-200">
+                    <div id="syncProgressBar" class="h-full bg-blue-600 rounded-full transition-all duration-300" style="width: 0%"></div>
                 </div>
-
-                <!-- 3 Live Stats Counters -->
-                <div class="grid grid-cols-3 gap-3 pt-1">
-                    <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
-                        <div class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Page</div>
-                        <div id="statPage" class="text-base font-black text-slate-900 font-mono mt-0.5">-</div>
+                <div class="grid grid-cols-3 gap-3">
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-center">
+                        <div class="text-[10px] font-bold text-slate-500 uppercase">Mode</div>
+                        <div id="statPage" class="text-xs font-black text-slate-900 font-mono mt-0.5">-</div>
                     </div>
-                    <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
-                        <div class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Orders Added</div>
-                        <div id="statOrders" class="text-base font-black text-emerald-600 font-mono mt-0.5">0</div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-center">
+                        <div class="text-[10px] font-bold text-slate-500 uppercase">Synced</div>
+                        <div id="statOrders" class="text-sm font-black text-emerald-600 font-mono mt-0.5">0</div>
                     </div>
-                    <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
-                        <div class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Status</div>
-                        <div id="statStatus" class="text-xs font-black text-blue-600 font-mono mt-1 uppercase tracking-wide">Connecting</div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-center">
+                        <div class="text-[10px] font-bold text-slate-500 uppercase">Status</div>
+                        <div id="statStatus" class="text-xs font-black text-blue-600 font-mono mt-0.5">ACTIVE</div>
                     </div>
                 </div>
-
-                <!-- Dark Live Terminal Console Log -->
-                <div class="space-y-1.5 pt-1">
-                    <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                        <span>Live Execution Log:</span>
-                        <span class="text-slate-400 font-mono">Stream: active</span>
-                    </div>
-                    <div id="syncTerminalLog" class="bg-slate-900 text-emerald-400 font-mono text-[11px] p-3 rounded-xl h-44 overflow-y-auto leading-relaxed border border-slate-800 shadow-inner space-y-1 scroll-smooth">
-                        <!-- Stream logs dynamically injected here -->
-                    </div>
-                </div>
-
+                <div id="syncTerminalLog" class="bg-slate-900 text-emerald-400 font-mono text-[11px] p-3 rounded-xl h-40 overflow-y-auto space-y-1"></div>
             </div>
 
-            <!-- Modal Footer -->
-            <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center">
-                <span class="text-[11px] text-slate-500 font-medium">Tracking numbers from Avira are excluded per system protocol.</span>
-                <button type="button" id="btnSyncCompleteDone" class="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs px-5 py-2.5 rounded-xl uppercase tracking-wider shadow-xs transition-all cursor-pointer hidden">
-                    Done & Refresh
-                </button>
+            <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end">
+                <button type="button" id="btnSyncCompleteDone" class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-5 py-2 rounded-xl cursor-pointer hidden">Done & Refresh</button>
             </div>
-
         </div>
-    </div>
+    </dialog>
 
     <!-- 📦 Raw Orders Data Carrier -->
-    <script id="ordersDataCarrier" type="application/json"><%- JSON.stringify(orders || []) %></script>
+    <script id="ordersDataCarrier" type="application/json"><%- JSON.stringify(orders || []).replace(/<\//g, '<\\/') %></script>
 
     <script>
-        // 📦 Master Orders State & Pagination Config
-        let pageSize = 50; // 10, 25, 50, 100, or 'ALL'
-        let isShowAll = false;
+        const ACTIVE_SECTION = '<%= curSection %>';
+        const SHOW_TRACKING_COL = <%= showTrackingCol ? 'true' : 'false' %>;
+        const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+        function escHtml(str) {
+            return String(str == null ? '' : str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function parseItemsArray(raw) {
+            if (Array.isArray(raw)) return raw;
+            if (typeof raw === 'string' && raw.trim()) {
+                try { const arr = JSON.parse(raw); return Array.isArray(arr) ? arr : []; } catch (e) { return []; }
+            }
+            return [];
+        }
+
+        function getOrderSection(item) {
+            const explicit = String(item.dispatch_status || '').toUpperCase().trim();
+            if (['PENDING', 'WAITING', 'DISPATCHED', 'SHOPPY', 'RETURNED', 'REDISPATCHED'].includes(explicit)) {
+                return explicit;
+            }
+            const trk = (item.tracking_no || '').trim().toUpperCase();
+            if (!trk) return 'PENDING';
+            return trk.includes('SHOP') ? 'SHOPPY' : 'DISPATCHED';
+        }
+
+        let pageSize = 50;
         let currentPage = 1;
         let currentSortColumn = 'order_no';
         let currentSortDir = 'desc';
         let rawOrdersData = [];
         try {
-            const dataElem = document.getElementById('ordersDataCarrier');
-            rawOrdersData = dataElem ? JSON.parse(dataElem.textContent || '[]') : [];
+            rawOrdersData = JSON.parse(document.getElementById('ordersDataCarrier')?.textContent || '[]');
         } catch (e) {
-            console.error('Error parsing orders JSON:', e);
             rawOrdersData = [];
         }
 
-        // Function: Sort Orders so Latest Date & Order No are always on TOP
         function sortOrdersLatestFirst(list) {
             return (list || []).sort((a, b) => {
                 const matchA = a.order_no ? a.order_no.match(/ORD-(\d+)/i) : null;
                 const matchB = b.order_no ? b.order_no.match(/ORD-(\d+)/i) : null;
                 const numA = matchA ? parseInt(matchA[1], 10) : 0;
                 const numB = matchB ? parseInt(matchB[1], 10) : 0;
-                if (numA !== numB) {
-                    return numB - numA;
-                }
+                if (numA !== numB) return numB - numA;
                 return (b.id || 0) - (a.id || 0);
             });
         }
 
-        let allOrders = [...rawOrdersData];
-        let filteredOrders = [...allOrders];
+        let allOrders = sortOrdersLatestFirst([...rawOrdersData]);
+        let filteredOrders = [];
+        let selectedIdsSet = new Set();
 
-        // 🔢 Change Page Size (10, 25, 50, 100, ALL)
+        function updateSectionCounts() {
+            const counts = { PENDING: 0, WAITING: 0, DISPATCHED: 0, SHOPPY: 0, RETURNED: 0, REDISPATCHED: 0, ALL: allOrders.length };
+            allOrders.forEach(o => {
+                const sec = getOrderSection(o);
+                if (counts[sec] !== undefined) counts[sec]++;
+            });
+            Object.keys(counts).forEach(k => {
+                const el = document.getElementById(`count-${k}`);
+                if (el) el.textContent = counts[k];
+            });
+        }
+
         function setOrdersPageSize(size) {
             pageSize = size;
-            isShowAll = (size === 'ALL');
             currentPage = 1;
-
-            ['10', '25', '50', '100', 'ALL'].forEach(s => {
+            ['25', '50', '100', 'ALL'].forEach(s => {
                 const btn = document.getElementById(`pageSizeBtn-${s}`);
                 if (btn) {
-                    if (String(size) === s) {
-                        btn.className = 'orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all bg-white text-blue-600 shadow-xs cursor-pointer';
-                    } else {
-                        btn.className = 'orders-page-size-btn px-2.5 py-1 text-[11px] font-black rounded-lg transition-all text-slate-600 hover:text-blue-600 cursor-pointer';
-                    }
+                    btn.className = String(size) === s
+                        ? 'orders-page-size-btn px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white text-blue-600 shadow-xs cursor-pointer'
+                        : 'orders-page-size-btn px-2.5 py-1 text-[11px] font-bold rounded-lg text-slate-600 hover:text-blue-600 cursor-pointer';
                 }
             });
-
-            const modeBadge = document.getElementById('pageModeBadge');
-            if (modeBadge) {
-                modeBadge.innerText = size === 'ALL' ? 'Showing All' : `${size} per page`;
-                modeBadge.className = size === 'ALL' 
-                    ? 'text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold ml-1'
-                    : 'text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-bold ml-1';
-            }
-
             renderPaginatedTable();
         }
 
-        // 🔀 Column Sorting (Order No, Tracking, Date, Member ID, Name, PV, Amount)
-        function sortOrdersBy(col) {
+        function sortOrdersByTh(th) {
+            const col = th.dataset.col;
+            if (!col) return;
             if (currentSortColumn === col) {
                 currentSortDir = currentSortDir === 'asc' ? 'desc' : 'asc';
             } else {
                 currentSortColumn = col;
-                currentSortDir = 'asc';
+                currentSortDir = col === 'order_no' ? 'desc' : 'asc';
             }
-
-            ['seq', 'order_no', 'tracking_no', 'dispatch_date', 'order_date', 'member_id', 'name', 'pv', 'amount'].forEach(c => {
-                const icon = document.getElementById(`sortIcon-${c}`);
-                if (icon) {
-                    if (c === col) {
-                        icon.className = currentSortDir === 'asc' 
-                            ? 'fa-solid fa-sort-up text-[10px] text-blue-600' 
-                            : 'fa-solid fa-sort-down text-[10px] text-blue-600';
-                    } else {
-                        icon.className = 'fa-solid fa-sort text-[10px] text-slate-300';
-                    }
-                }
+            document.querySelectorAll('#ordersDataTable thead th[data-col]').forEach(header => {
+                if (header === th) header.setAttribute('aria-sort', currentSortDir === 'asc' ? 'ascending' : 'descending');
+                else header.removeAttribute('aria-sort');
             });
-
             applyFilterAndSort();
+            const statusEl = document.getElementById('tableSortStatus');
+            if (statusEl) statusEl.textContent = `Sorted by ${th.textContent.trim()}, ${currentSortDir}, ${filteredOrders.length} rows`;
         }
 
-        // 🔍 Filter & Sort Engine
+        document.querySelectorAll('#ordersDataTable thead th[data-col] .sort-header-btn').forEach(btn => {
+            btn.addEventListener('click', () => sortOrdersByTh(btn.closest('th')));
+        });
+
         function applyFilterAndSort() {
+            updateSectionCounts();
             const query = (document.getElementById('orderSearchInput').value || '').toLowerCase().trim();
 
             filteredOrders = allOrders.filter(item => {
+                if (ACTIVE_SECTION !== 'ALL' && getOrderSection(item) !== ACTIVE_SECTION) return false;
                 if (!query) return true;
-                const oNo = (item.order_no || '').toLowerCase();
-                const mId = (item.member_id || '').toLowerCase();
-                const mName = (item.name || '').toLowerCase();
-                const trk = (item.tracking_no || '').toLowerCase();
-                const cNo = (item.consignment_no || '').toLowerCase();
-                const cTitle = (item.consignment_title || '').toLowerCase();
-                const dDate = (item.dispatch_date || '').toLowerCase();
-                const oDate = (item.order_date || '').toLowerCase();
-                const amt = (item.amount || '').toString();
-                const pv = (item.pv || '').toString();
-                return oNo.includes(query) || mId.includes(query) || mName.includes(query) || trk.includes(query) || cNo.includes(query) || cTitle.includes(query) || dDate.includes(query) || oDate.includes(query) || amt.includes(query) || pv.includes(query);
+
+                const itemsText = parseItemsArray(item.items_json).map(it => `${it.product || ''} ${it.qty || ''}`).join(' ').toLowerCase();
+                const haystack = [
+                    item.order_no, item.invoice_no, item.member_id, item.name,
+                    item.mobile, item.pincode, item.city, item.state,
+                    item.tracking_no, item.consignment_no, item.order_date,
+                    item.amount, itemsText
+                ].map(v => String(v || '').toLowerCase()).join(' ');
+
+                return haystack.includes(query);
             });
 
+            const factor = currentSortDir === 'asc' ? 1 : -1;
             filteredOrders.sort((a, b) => {
-                let valA, valB;
                 if (currentSortColumn === 'order_no') {
-                    const matchA = a.order_no ? a.order_no.match(/ORD-(\d+)/i) : null;
-                    const matchB = b.order_no ? b.order_no.match(/ORD-(\d+)/i) : null;
-                    valA = matchA ? parseInt(matchA[1], 10) : (a.id || 0);
-                    valB = matchB ? parseInt(matchB[1], 10) : (b.id || 0);
-                } else if (currentSortColumn === 'seq') {
-                    valA = a.id || 0;
-                    valB = b.id || 0;
-                } else if (currentSortColumn === 'amount') {
-                    valA = parseFloat(a.amount || 0);
-                    valB = parseFloat(b.amount || 0);
-                } else if (currentSortColumn === 'pv') {
-                    valA = parseFloat(a.pv || 0);
-                    valB = parseFloat(b.pv || 0);
-                } else if (currentSortColumn === 'dispatch_date') {
-                    valA = a.dispatch_date ? (new Date(a.dispatch_date).getTime() || 0) : 0;
-                    valB = b.dispatch_date ? (new Date(b.dispatch_date).getTime() || 0) : 0;
-                } else if (currentSortColumn === 'order_date') {
-                    valA = new Date(a.order_date || 0).getTime() || 0;
-                    valB = new Date(b.order_date || 0).getTime() || 0;
-                } else {
-                    valA = (a[currentSortColumn] || '').toString().toLowerCase();
-                    valB = (b[currentSortColumn] || '').toString().toLowerCase();
+                    const mA = a.order_no ? a.order_no.match(/ORD-(\d+)/i) : null;
+                    const mB = b.order_no ? b.order_no.match(/ORD-(\d+)/i) : null;
+                    const vA = mA ? parseInt(mA[1], 10) : (a.id || 0);
+                    const vB = mB ? parseInt(mB[1], 10) : (b.id || 0);
+                    return factor * (vA - vB);
                 }
-
-                if (valA < valB) return currentSortDir === 'asc' ? -1 : 1;
-                if (valA > valB) return currentSortDir === 'asc' ? 1 : -1;
-                return 0;
+                if (currentSortColumn === 'amount') {
+                    return factor * (parseFloat(a.amount || 0) - parseFloat(b.amount || 0));
+                }
+                return factor * collator.compare(String(a[currentSortColumn] || ''), String(b[currentSortColumn] || ''));
             });
 
             currentPage = 1;
             renderPaginatedTable();
         }
 
-        // Backward compatibility
-        function toggleShowAllOrders() {
-            setOrdersPageSize(pageSize === 'ALL' ? 50 : 'ALL');
-        }
+        document.getElementById('orderSearchInput')?.addEventListener('input', applyFilterAndSort);
 
-        // 🔄 Render Orders Table (Paginated or Show All)
         function renderPaginatedTable() {
             const total = filteredOrders.length;
-            const countSpan = document.getElementById('showAllOrdersCount');
-            if (countSpan) countSpan.innerText = total;
-
-            let pageItems = [];
-            let startIdx = 0;
-            let endIdx = total;
-            let totalPages = 1;
             const isAll = (pageSize === 'ALL');
-            const isShowAll = isAll;
+            const numericSize = isAll ? Math.max(1, total) : (parseInt(pageSize, 10) || 50);
+            const totalPages = isAll ? 1 : Math.max(1, Math.ceil(total / numericSize));
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
 
-            if (isAll) {
-                pageItems = filteredOrders;
-                startIdx = 0;
-                endIdx = total;
-                totalPages = 1;
-                currentPage = 1;
-            } else {
-                const numericSize = parseInt(pageSize, 10) || 50;
-                totalPages = Math.max(1, Math.ceil(total / numericSize));
-                if (currentPage > totalPages) currentPage = totalPages;
-                if (currentPage < 1) currentPage = 1;
+            const startIdx = isAll ? 0 : (currentPage - 1) * numericSize;
+            const endIdx = isAll ? total : Math.min(startIdx + numericSize, total);
+            const pageItems = filteredOrders.slice(startIdx, endIdx);
 
-                startIdx = (currentPage - 1) * numericSize;
-                endIdx = Math.min(startIdx + numericSize, total);
-                pageItems = filteredOrders.slice(startIdx, endIdx);
-            }
+            document.getElementById('ordersCounter').textContent = `${total} orders`;
+            document.getElementById('totalRecordsCount').textContent = total;
+            document.getElementById('pageStart').textContent = total === 0 ? 0 : startIdx + 1;
+            document.getElementById('pageEnd').textContent = endIdx;
+            document.getElementById('currentPageNum').textContent = currentPage;
+            document.getElementById('totalPagesNum').textContent = totalPages;
 
-            // Update Counter Badges
-            document.getElementById('ordersCounter').innerText = `${total} Records Saved`;
-            document.getElementById('totalRecordsCount').innerText = total;
-            document.getElementById('pageStart').innerText = total === 0 ? 0 : startIdx + 1;
-            document.getElementById('pageEnd').innerText = endIdx;
-            document.getElementById('currentPageNum').innerText = currentPage;
-            document.getElementById('totalPagesNum').innerText = totalPages;
-
-            // Update Button Disabled States
             document.getElementById('btnFirstPage').disabled = (currentPage === 1 || isAll);
             document.getElementById('btnPrevPage').disabled = (currentPage === 1 || isAll);
             document.getElementById('btnNextPage').disabled = (currentPage >= totalPages || total === 0 || isAll);
             document.getElementById('btnLastPage').disabled = (currentPage >= totalPages || total === 0 || isAll);
 
-            // Render Page Number Pills
+            const pillsContainer = document.getElementById('pagePillsContainer');
             if (isAll) {
-                document.getElementById('pagePillsContainer').innerHTML = `<span class="px-2 py-1 text-slate-500 font-bold text-xs bg-slate-100 rounded-lg">All Records Visible</span>`;
+                pillsContainer.innerHTML = `<span class="px-2 py-1 text-slate-500 font-bold text-xs bg-slate-100 rounded-lg">All</span>`;
             } else {
                 renderPaginationPills(totalPages);
             }
 
             const tbody = document.getElementById('ordersTableBody');
+            const colSpan = SHOW_TRACKING_COL ? 9 : 8;
             if (pageItems.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="11" class="py-12 text-center text-slate-400 font-medium">
-                            No orders found. Click "Sync New Orders" or "Wipe & Sync All" above to pull live orders!
-                        </td>
-                    </tr>
-                `;
-                document.getElementById('selectAllCheckbox').checked = false;
-                updateBulkDeleteButton();
+                tbody.innerHTML = `<tr><td colspan="${colSpan}" class="py-12 text-center text-slate-400 text-xs font-medium">No orders in this section.</td></tr>`;
+                syncSelectionUi();
                 return;
             }
 
-            tbody.innerHTML = pageItems.map((item, idx) => {
-                const seq = startIdx + idx + 1;
-                const orderBadge = item.order_no 
-                    ? `<span class="px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-mono font-bold">${item.order_no}</span>`
-                    : `<span class="text-slate-400 text-[10px]">MANUAL</span>`;
-                
-                // 🚚 Tracking Number Badge: If present show tracking, or shop pickup, or With..., otherwise show "Pending Dispatch"
-                const trkClean = (item.tracking_no || '').trim();
-                let trackingBadge = '';
-                if (!trkClean) {
-                    trackingBadge = `<span class="inline-flex items-center gap-1.5 font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg text-[10px] uppercase tracking-wider"><span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span> Pending Dispatch</span>`;
-                } else if (trkClean.toUpperCase().includes('SHOP')) {
-                    trackingBadge = `<span class="px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold text-[11px] inline-flex items-center gap-1.5"><i class="fa-solid fa-shop text-[10px] text-emerald-600"></i> ${trkClean.toUpperCase()}</span>`;
-                } else if (trkClean.toUpperCase().startsWith('WITH') || trkClean.toUpperCase().includes('WITH')) {
-                    trackingBadge = `<span class="px-2.5 py-0.5 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 font-mono font-bold text-[11px] inline-flex items-center gap-1.5 shadow-2xs" title="${trkClean}"><i class="fa-solid fa-link text-[10px] text-purple-600"></i> ${trkClean}</span>`;
-                } else {
-                    trackingBadge = `<span class="px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-mono font-bold text-[11px] inline-flex items-center gap-1.5"><i class="fa-solid fa-truck-fast text-[10px] text-blue-600"></i> ${trkClean}</span>`;
-                }
-
-                // 📦 Consignment & Dispatch Date Badge
-                const cNo = (item.consignment_no || '').trim();
-                const dDate = (item.dispatch_date || '').trim();
-                const cTitle = (item.consignment_title || '').trim();
-                const isShop = trkClean.toUpperCase().includes('SHOP');
-                let dispatchBadge = '';
-
-                if (cNo && dDate) {
-                    dispatchBadge = `
-                        <div class="flex flex-col gap-1 items-start">
-                            <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-bold text-[11px] inline-flex items-center gap-1.5 shadow-2xs" title="${cTitle || cNo}">
-                                <i class="fa-solid fa-boxes-packing text-[10px] text-indigo-600"></i> ${cNo}
-                            </span>
-                            <span class="text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1.5">
-                                <i class="fa-regular fa-calendar-check text-[10px] text-emerald-600"></i> ${dDate}
-                            </span>
-                        </div>
-                    `;
-                } else if (cNo) {
-                    dispatchBadge = `
-                        <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-bold text-[11px] inline-flex items-center gap-1.5 shadow-2xs" title="${cTitle || cNo}">
-                            <i class="fa-solid fa-boxes-packing text-[10px] text-indigo-600"></i> ${cNo}
-                        </span>
-                    `;
-                } else if (dDate) {
-                    dispatchBadge = `
-                        <span class="text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1.5">
-                            <i class="fa-regular fa-calendar-check text-[10px] text-emerald-600"></i> ${dDate}
-                        </span>
-                    `;
-                } else if (isShop) {
-                    dispatchBadge = `
-                        <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px] inline-flex items-center gap-1.5">
-                            <i class="fa-solid fa-shop text-[10px] text-emerald-600"></i> Shop Pickup
-                        </span>
-                    `;
-                } else {
-                    dispatchBadge = `
-                        <span class="text-slate-400 text-[11px] font-medium italic inline-flex items-center gap-1.5">
-                            <span class="h-1.5 w-1.5 rounded-full bg-slate-300"></span> Not Dispatched
-                        </span>
-                    `;
-                }
-
-                return `
-                    <tr class="hover:bg-slate-50 transition-colors" id="order-row-${item.id}">
-                        <td class="py-2.5 px-3 text-center">
-                            <input type="checkbox" value="${item.id}" class="row-checkbox rounded text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer">
-                        </td>
-                        <td class="py-2.5 px-3 text-slate-400 font-mono text-[11px] text-center">${seq}</td>
-                        <td class="py-2.5 px-4 font-mono">${orderBadge}</td>
-                        <td class="py-2.5 px-4">${trackingBadge}</td>
-                        <td class="py-2.5 px-4">${dispatchBadge}</td>
-                        <td class="py-2.5 px-4 font-semibold text-slate-800 row-date">${item.order_date || '-'}</td>
-                        <td class="py-2.5 px-4 font-mono font-bold text-blue-700 row-memberid">${item.member_id || '-'}</td>
-                        <td class="py-2.5 px-4 uppercase font-extrabold text-slate-900 row-name">${item.name || '-'}</td>
-                        <td class="py-2.5 px-4 font-mono font-bold text-slate-700 row-pv">${item.pv || '0'}</td>
-                        <td class="py-2.5 px-4 font-mono font-bold text-slate-900 row-amount">₹${item.amount || '0'}</td>
-                        <td class="py-2.5 px-4 text-center space-x-2">
-                            <button type="button" 
-                                    data-id="${item.id}"
-                                    data-date="${item.order_date || ''}"
-                                    data-memberid="${item.member_id || ''}"
-                                    data-name="${item.name || ''}"
-                                    data-pv="${item.pv || ''}"
-                                    data-amount="${item.amount || ''}"
-                                    data-tracking="${item.tracking_no || ''}"
-                                    class="btn-edit-order text-amber-600 hover:text-amber-800 font-bold cursor-pointer text-xs transition-colors">
-                                <i class="fa-solid fa-pen-to-square"></i> Edit
-                            </button>
-                            <button type="button" data-order-id="${item.id}" class="btn-delete-order text-rose-500 hover:text-rose-700 font-bold cursor-pointer text-xs transition-colors">
-                                <i class="fa-solid fa-trash"></i> Delete
-                            </button>
-                        </td>
-                    </tr>
-                `;
-            }).join('');
-
-            // Reset select-all checkbox for the current page
-            document.getElementById('selectAllCheckbox').checked = false;
-            updateBulkDeleteButton();
+            tbody.innerHTML = pageItems.map(renderOrderRowHtml).join('');
+            syncSelectionUi();
         }
 
-        // 🏷️ Pagination Number Pills Component
+        function renderOrderRowHtml(item) {
+            const section = getOrderSection(item);
+            const isChecked = selectedIdsSet.has(item.id);
+            const itemsList = parseItemsArray(item.items_json);
+
+            // 1. Clean Order + Date + Invoice
+            const invPart = item.invoice_no ? ` · Inv #${escHtml(item.invoice_no)}` : '';
+            const notePart = (ACTIVE_SECTION === 'WAITING' && item.status_note)
+                ? `<div class="text-[11px] text-orange-700 font-medium mt-0.5 truncate max-w-[175px]" title="${escHtml(item.status_note)}">${escHtml(item.status_note)}</div>`
+                : '';
+            const orderCell = `
+                <div class="font-mono font-bold text-slate-900">${escHtml(item.order_no || ('#' + item.id))}</div>
+                <div class="text-[11px] text-slate-500 mt-0.5">${escHtml(item.order_date || '-')}${invPart}</div>
+                ${notePart}
+            `;
+
+            // 2. Clean Member + Mobile + Pincode (plain readable text, no noisy pill clutter)
+            const subParts = [
+                item.member_id ? `<span class="font-mono text-blue-700 font-semibold">${escHtml(item.member_id)}</span>` : '',
+                item.mobile ? `<span><i class="fa-solid fa-phone text-[9px] text-slate-400 mr-0.5"></i>${escHtml(item.mobile)}</span>` : '',
+                item.pincode ? `<span title="${escHtml([item.address, item.city, item.state].filter(Boolean).join(', '))}"><i class="fa-solid fa-location-dot text-[9px] text-slate-400 mr-0.5"></i>${escHtml(item.pincode)}</span>` : ''
+            ].filter(Boolean).join(' <span class="text-slate-300">•</span> ');
+
+            const memberCell = `
+                <div class="font-semibold text-slate-900 uppercase text-xs truncate max-w-[210px]" title="${escHtml(item.name || '-')}">${escHtml(item.name || '-')}</div>
+                <div class="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">${subParts || '<span class="text-slate-400">-</span>'}</div>
+            `;
+
+            // 3. Clean Items list
+            let itemsCell = `<span class="text-[11px] text-slate-400">—</span>`;
+            if (itemsList.length > 0) {
+                itemsCell = `<div class="space-y-0.5 max-w-[230px]">` + itemsList.map(it =>
+                    `<div class="text-xs text-slate-700 truncate" title="${escHtml(it.product)}"><span class="font-bold text-slate-900">${escHtml(it.qty || 1)}×</span> ${escHtml(it.product)}</div>`
+                ).join('') + `</div>`;
+            }
+
+            // 4. Clean Amount / PV
+            const amountCell = `
+                <div class="font-semibold text-slate-900 tabular-nums">₹${escHtml(item.amount || '0')}</div>
+                <div class="text-[11px] text-slate-400 tabular-nums">${escHtml(item.pv || '0')} PV</div>
+            `;
+
+            // 5. Optional Tracking column
+            let trackingColHtml = '';
+            if (SHOW_TRACKING_COL) {
+                const trkClean = (item.tracking_no || '').trim();
+                const cInfo = item.consignment_no
+                    ? `<div class="text-[11px] text-slate-400 mt-0.5">${escHtml(item.consignment_no)}${item.dispatch_date ? ' · ' + escHtml(item.dispatch_date) : ''}</div>`
+                    : '';
+                const withInfo = item.with_order_no
+                    ? `<div class="text-[11px] text-purple-700 font-semibold mt-0.5"><i class="fa-solid fa-link text-[9px] mr-0.5"></i>With ${escHtml(item.with_order_no)}</div>`
+                    : '';
+                const secBadge = ACTIVE_SECTION === 'ALL'
+                    ? `<span class="inline-block mr-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-600">${escHtml(section)}</span>`
+                    : '';
+                const trkLabel = trkClean ? `<span class="font-mono text-xs font-semibold text-slate-800">${escHtml(trkClean)}</span>` : `<span class="text-slate-400">—</span>`;
+                trackingColHtml = `<td class="py-3 px-3 whitespace-nowrap"><div>${secBadge}${trkLabel}</div>${withInfo}${cInfo}</td>`;
+            }
+
+            // 6. Clean Contextual Move Button(s)
+            let moveHtml = '';
+            if (section === 'PENDING') {
+                moveHtml = `
+                    <div class="inline-flex items-center gap-1">
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'DISPATCHED')" class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold cursor-pointer">Dispatch</button>
+                        <button type="button" onclick="quickMarkShoppy(${item.id})" class="px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold cursor-pointer">Shoppy</button>
+                        <button type="button" onclick="openWithOrderDialog([${item.id}])" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[11px] font-bold cursor-pointer" title="Ship together with another order (same tracking)">With</button>
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'WAITING')" class="px-2 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 text-[11px] font-bold cursor-pointer" title="Move to Waiting">Wait</button>
+                    </div>
+                `;
+            } else if (section === 'WAITING') {
+                moveHtml = `
+                    <div class="inline-flex items-center gap-1">
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'PENDING')" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer" title="Move back to Pending Dispatch">Pending</button>
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'DISPATCHED')" class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold cursor-pointer">Dispatch</button>
+                        <button type="button" onclick="quickMarkShoppy(${item.id})" class="px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-bold cursor-pointer">Shoppy</button>
+                        <button type="button" onclick="openWithOrderDialog([${item.id}])" class="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[11px] font-bold cursor-pointer" title="Ship together with another order (same tracking)">With</button>
+                    </div>
+                `;
+            } else if (section === 'DISPATCHED' || section === 'SHOPPY' || section === 'REDISPATCHED') {
+                moveHtml = `
+                    <div class="inline-flex items-center gap-1">
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'PENDING')" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer" title="Move back to Pending Dispatch">Pending</button>
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'RETURNED')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer">Return</button>
+                    </div>
+                `;
+            } else if (section === 'RETURNED') {
+                moveHtml = `
+                    <div class="inline-flex items-center gap-1">
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'PENDING')" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer" title="Move back to Pending Dispatch">Pending</button>
+                        <button type="button" onclick="openStatusDialog([${item.id}], 'REDISPATCHED')" class="px-2 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-[11px] font-bold cursor-pointer">Redispatch</button>
+                    </div>
+                `;
+            }
+
+            // 7. Side Label Slip Button (Exact Avira Global 100x100mm thermal sticker)
+            const slipHtml = item.order_no
+                ? `<a href="/admin/api/orders-v2/print-slip/${item.id}?autoprint=1" target="_blank" rel="noopener"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-900 text-slate-800 hover:text-white border border-slate-300 font-bold text-[11px] transition-colors whitespace-nowrap"
+                      title="Print Avira Global Label Slip">
+                       <i class="fa-solid fa-print text-[10px]"></i> Slip
+                   </a>`
+                : `<span class="text-slate-400">—</span>`;
+
+            return `
+                <tr class="hover:bg-slate-50/80 transition-colors ${isChecked ? 'bg-blue-50/40' : ''}" id="order-row-${item.id}">
+                    <td class="py-3 px-3 text-center">
+                        <input type="checkbox" value="${item.id}" ${isChecked ? 'checked' : ''} class="row-checkbox rounded text-blue-600 focus:ring-blue-500 h-4 w-4 cursor-pointer" aria-label="Select ${escHtml(item.order_no || item.id)}">
+                    </td>
+                    <td class="py-3 px-3 whitespace-nowrap">${orderCell}</td>
+                    <td class="py-3 px-3">${memberCell}</td>
+                    <td class="py-3 px-3">${itemsCell}</td>
+                    <td class="py-3 px-3 whitespace-nowrap">${amountCell}</td>
+                    ${trackingColHtml}
+                    <td class="py-3 px-3 text-center whitespace-nowrap">${moveHtml}</td>
+                    <td class="py-3 px-3 text-center whitespace-nowrap">${slipHtml}</td>
+                    <td class="py-3 px-3 text-center whitespace-nowrap">
+                        <div class="inline-flex items-center gap-2.5">
+                            <button type="button" data-edit-id="${item.id}" class="btn-edit-order text-slate-500 hover:text-blue-600 cursor-pointer text-xs" title="Edit Order" aria-label="Edit ${escHtml(item.order_no || item.id)}">
+                                <i class="fa-solid fa-pen-to-square"></i>
+                            </button>
+                            <button type="button" data-order-id="${item.id}" class="btn-delete-order text-slate-400 hover:text-rose-600 cursor-pointer text-xs" title="Delete Order" aria-label="Delete ${escHtml(item.order_no || item.id)}">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }
+
         function renderPaginationPills(totalPages) {
             const container = document.getElementById('pagePillsContainer');
             container.innerHTML = '';
@@ -767,13 +913,9 @@
             } else {
                 pages.push(1);
                 if (currentPage > 3) pages.push('...');
-                
                 const start = Math.max(2, currentPage - 1);
                 const end = Math.min(totalPages - 1, currentPage + 1);
-                for (let i = start; i <= end; i++) {
-                    if (!pages.includes(i)) pages.push(i);
-                }
-
+                for (let i = start; i <= end; i++) if (!pages.includes(i)) pages.push(i);
                 if (currentPage < totalPages - 2) pages.push('...');
                 if (!pages.includes(totalPages)) pages.push(totalPages);
             }
@@ -782,539 +924,535 @@
                 if (p === '...') {
                     const span = document.createElement('span');
                     span.className = 'px-1.5 text-slate-400 text-xs font-bold';
-                    span.innerText = '…';
+                    span.textContent = '…';
                     container.appendChild(span);
                 } else {
                     const btn = document.createElement('button');
                     btn.type = 'button';
-                    btn.className = (p === currentPage)
-                        ? 'h-7 w-7 rounded-lg bg-blue-600 text-white font-black text-xs shadow-2xs cursor-default'
-                        : 'h-7 w-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer transition-all shadow-2xs';
-                    btn.innerText = p;
+                    btn.className = p === currentPage
+                        ? 'h-7 w-7 rounded-lg bg-blue-600 text-white font-bold text-xs cursor-default'
+                        : 'h-7 w-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer';
+                    btn.textContent = p;
                     if (p !== currentPage) {
-                        btn.addEventListener('click', () => {
-                            currentPage = p;
-                            renderPaginatedTable();
-                        });
+                        btn.addEventListener('click', () => { currentPage = p; renderPaginatedTable(); });
                     }
                     container.appendChild(btn);
                 }
             });
         }
 
-        // Pagination Navigation Event Listeners
-        document.getElementById('btnFirstPage').addEventListener('click', () => {
-            const isAll = (pageSize === 'ALL');
-            if (currentPage > 1 && !isAll) {
-                currentPage = 1;
-                renderPaginatedTable();
-            }
-        });
-        document.getElementById('btnPrevPage').addEventListener('click', () => {
-            const isAll = (pageSize === 'ALL');
-            if (currentPage > 1 && !isAll) {
-                currentPage--;
-                renderPaginatedTable();
-            }
-        });
+        document.getElementById('btnFirstPage').addEventListener('click', () => { if (currentPage > 1 && pageSize !== 'ALL') { currentPage = 1; renderPaginatedTable(); } });
+        document.getElementById('btnPrevPage').addEventListener('click', () => { if (currentPage > 1 && pageSize !== 'ALL') { currentPage--; renderPaginatedTable(); } });
         document.getElementById('btnNextPage').addEventListener('click', () => {
-            const isAll = (pageSize === 'ALL');
-            const numericSize = parseInt(pageSize, 10) || 50;
-            const totalPages = isAll ? 1 : Math.max(1, Math.ceil(filteredOrders.length / numericSize));
-            if (currentPage < totalPages && !isAll) {
-                currentPage++;
-                renderPaginatedTable();
-            }
+            const totalPages = pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(filteredOrders.length / (parseInt(pageSize, 10) || 50)));
+            if (currentPage < totalPages && pageSize !== 'ALL') { currentPage++; renderPaginatedTable(); }
         });
         document.getElementById('btnLastPage').addEventListener('click', () => {
-            const isAll = (pageSize === 'ALL');
-            const numericSize = parseInt(pageSize, 10) || 50;
-            const totalPages = isAll ? 1 : Math.max(1, Math.ceil(filteredOrders.length / numericSize));
-            if (currentPage < totalPages && !isAll) {
-                currentPage = totalPages;
-                renderPaginatedTable();
+            const totalPages = pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(filteredOrders.length / (parseInt(pageSize, 10) || 50)));
+            if (currentPage < totalPages && pageSize !== 'ALL') { currentPage = totalPages; renderPaginatedTable(); }
+        });
+
+        // Selection & Bulk Actions
+        function syncSelectionUi() {
+            const visibleCheckboxes = Array.from(document.querySelectorAll('.row-checkbox'));
+            const selectAll = document.getElementById('selectAllCheckbox');
+            const bar = document.getElementById('bulkActionBar');
+            const badge = document.getElementById('selectedCountBadge');
+
+            const checkedVisible = visibleCheckboxes.filter(cb => cb.checked).length;
+            if (selectAll) {
+                selectAll.checked = visibleCheckboxes.length > 0 && checkedVisible === visibleCheckboxes.length;
+                selectAll.indeterminate = checkedVisible > 0 && checkedVisible < visibleCheckboxes.length;
+            }
+            if (badge) badge.textContent = selectedIdsSet.size;
+            if (bar) bar.classList.toggle('hidden', selectedIdsSet.size === 0);
+        }
+
+        document.getElementById('selectAllCheckbox')?.addEventListener('change', function () {
+            document.querySelectorAll('.row-checkbox').forEach(cb => {
+                cb.checked = this.checked;
+                const id = parseInt(cb.value, 10);
+                if (!isNaN(id)) {
+                    if (this.checked) selectedIdsSet.add(id);
+                    else selectedIdsSet.delete(id);
+                }
+            });
+            syncSelectionUi();
+        });
+
+        document.addEventListener('change', (e) => {
+            if (e.target && e.target.classList.contains('row-checkbox')) {
+                const id = parseInt(e.target.value, 10);
+                if (!isNaN(id)) {
+                    if (e.target.checked) selectedIdsSet.add(id);
+                    else selectedIdsSet.delete(id);
+                }
+                const tr = e.target.closest('tr');
+                if (tr) tr.classList.toggle('bg-blue-50/40', e.target.checked);
+                syncSelectionUi();
             }
         });
 
-        // 🔍 Real-Time Order Search Filter
-        function applyFilter() {
-            const q = (document.getElementById('orderSearchInput').value || '').toLowerCase().trim();
-            if (!q) {
-                filteredOrders = [...allOrders];
-            } else {
-                filteredOrders = allOrders.filter(o => {
-                    const no = (o.order_no || '').toLowerCase();
-                    const trk = (o.tracking_no || '').toLowerCase();
-                    const mem = (o.member_id || '').toLowerCase();
-                    const nm = (o.name || '').toLowerCase();
-                    const dt = (o.order_date || '').toLowerCase();
-                    const pv = (o.pv || '').toString().toLowerCase();
-                    const amt = (o.amount || '').toString().toLowerCase();
-                    return no.includes(q) || trk.includes(q) || mem.includes(q) || nm.includes(q) || dt.includes(q) || pv.includes(q) || amt.includes(q);
-                });
-            }
-            currentPage = 1;
+        document.getElementById('btnClearSelection')?.addEventListener('click', () => {
+            selectedIdsSet.clear();
+            document.querySelectorAll('.row-checkbox').forEach(cb => { cb.checked = false; });
             renderPaginatedTable();
-        }
+        });
 
-        const searchInput = document.getElementById('orderSearchInput');
-        if (searchInput) {
-            searchInput.addEventListener('input', applyFilter);
-        }
+        document.getElementById('btnBulkPrintSlips')?.addEventListener('click', () => {
+            const ids = Array.from(selectedIdsSet);
+            if (!ids.length) return;
+            window.open(`/admin/api/orders-v2/print-slips?ids=${ids.join(',')}&autoprint=1`, '_blank', 'noopener');
+        });
 
-        // 🔄 Fetch and Refresh Orders from Server
-        async function fetchOrdersListFromServer() {
-            try {
-                const res = await fetch('/admin/api/orders-list');
-                const data = await res.json();
-                if (data.success && Array.isArray(data.orders)) {
-                    allOrders = sortOrdersLatestFirst(data.orders);
-                    applyFilter();
-                }
-            } catch (err) {
-                console.error("Failed to fetch updated orders list:", err);
-            }
-        }
-
-        // 🗑️ Instant Wipe Helper (Deletes immediately from DB and UI)
-        async function executeInstantWipe() {
-            try {
-                const res = await fetch('/admin/api/wipe-orders', { method: 'POST' });
-                const data = await res.json();
-                if (data.success) {
-                    allOrders = [];
-                    filteredOrders = [];
-                    currentPage = 1;
-                    renderPaginatedTable();
-                    return true;
-                } else {
-                    alert("Error wiping orders: " + (data.msg || "Unknown error"));
-                    return false;
-                }
-            } catch (err) {
-                console.error("Wipe failed:", err);
-                alert("Server error wiping orders repository.");
-                return false;
-            }
-        }
-
-        // Direct Wipe Button Handler
-        const btnDirectWipe = document.getElementById('btnDirectWipe');
-        if (btnDirectWipe) {
-            btnDirectWipe.addEventListener('click', async function() {
-                const confirmed = confirm("⚠️ WIPE ALL ORDERS CONFIRMATION\n\nAre you sure you want to permanently DELETE ALL records from Orders Master?\n\nThe table will be emptied immediately.");
-                if (confirmed) {
-                    this.disabled = true;
-                    this.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-rose-500"></i> Wiping...`;
-                    await executeInstantWipe();
-                    this.disabled = false;
-                    this.innerHTML = `<i class="fa-solid fa-broom text-rose-500"></i> Wipe All Orders`;
-                }
+        document.querySelectorAll('.btn-bulk-status').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const ids = Array.from(selectedIdsSet);
+                if (!ids.length) return;
+                openStatusDialog(ids, btn.dataset.bulkStatus);
             });
+        });
+
+        document.getElementById('btnBulkWithOrder')?.addEventListener('click', () => {
+            const ids = Array.from(selectedIdsSet);
+            if (!ids.length) return;
+            openWithOrderDialog(ids);
+        });
+
+        // Dedicated "With Order" Linking Dialog
+        const withDialog = document.getElementById('withOrderDialog');
+        let withModalSourceItems = [];
+
+        function openWithOrderDialog(ids) {
+            const numericIds = ids.map(id => parseInt(id, 10)).filter(n => !isNaN(n));
+            if (!numericIds.length) return;
+
+            withModalSourceItems = numericIds.map(id => allOrders.find(o => o.id === id)).filter(Boolean);
+            document.getElementById('withModalChildIds').value = numericIds.join(',');
+            document.getElementById('withModalSearchInput').value = '';
+
+            const summaryText = withModalSourceItems.length === 1
+                ? `Linking ${withModalSourceItems[0].order_no} (${withModalSourceItems[0].name || '-'}) — choose the primary order it is shipped WITH:`
+                : `Linking ${withModalSourceItems.length} orders — choose the primary order they are shipped WITH:`;
+            document.getElementById('withModalSummary').textContent = summaryText;
+
+            renderWithDialogList();
+            withDialog.showModal();
         }
+
+        function renderWithDialogList() {
+            const listEl = document.getElementById('withModalList');
+            if (!listEl) return;
+
+            const excludeIds = new Set(withModalSourceItems.map(i => i.id));
+            const matchMembers = new Set(withModalSourceItems.map(i => (i.member_id || '').toUpperCase().trim()).filter(Boolean));
+            const matchMobiles = new Set(withModalSourceItems.map(i => (i.mobile || '').trim()).filter(Boolean));
+            const matchPins = new Set(withModalSourceItems.map(i => (i.pincode || '').trim()).filter(Boolean));
+            const q = (document.getElementById('withModalSearchInput')?.value || '').toLowerCase().trim();
+
+            const candidates = allOrders.filter(o => {
+                if (excludeIds.has(o.id)) return false;
+                if (!q) return true;
+                return [o.order_no, o.name, o.member_id, o.mobile, o.pincode, o.tracking_no]
+                    .some(v => String(v || '').toLowerCase().includes(q));
+            });
+
+            const sameCustomer = [];
+            const dispatchedOthers = [];
+            const pendingOthers = [];
+
+            candidates.forEach(o => {
+                const isSame =
+                    (o.member_id && matchMembers.has(o.member_id.toUpperCase().trim())) ||
+                    (o.mobile && matchMobiles.has(o.mobile.trim())) ||
+                    (o.pincode && matchPins.has(o.pincode.trim()) && matchMembers.size === 0);
+                const trk = (o.tracking_no || '').trim();
+                if (isSame) sameCustomer.push(o);
+                else if (trk) dispatchedOthers.push(o);
+                else pendingOthers.push(o);
+            });
+
+            const renderCandidate = (o, isMatch) => {
+                const trk = (o.tracking_no || '').trim();
+                const sec = getOrderSection(o);
+                const sub = [o.member_id, o.mobile, o.pincode, o.order_date].filter(Boolean).join(' • ');
+                const trkPill = trk
+                    ? `<span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-mono font-bold text-[11px]">${escHtml(trk)}</span>`
+                    : `<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">${escHtml(sec)} (No tracking yet)</span>`;
+                return `
+                    <button type="button" onclick="confirmWithOrderLink(${o.id})"
+                            class="w-full text-left p-3 hover:bg-purple-50 cursor-pointer transition-colors flex items-center justify-between gap-3 ${isMatch ? 'bg-purple-50/40' : ''}">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="font-mono font-bold text-slate-900">${escHtml(o.order_no || '-')}</span>
+                                <span class="font-semibold text-slate-800 uppercase truncate max-w-[200px]">${escHtml(o.name || '-')}</span>
+                                ${isMatch ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-bold uppercase">Same Member / Contact</span>` : ''}
+                            </div>
+                            <div class="text-[11px] text-slate-500 mt-0.5">${escHtml(sub)}</div>
+                        </div>
+                        <div class="flex-shrink-0 text-right">${trkPill}</div>
+                    </button>
+                `;
+            };
+
+            let html = '';
+            if (sameCustomer.length) {
+                html += `<div class="px-3 py-1.5 bg-purple-100 text-purple-900 font-bold text-[10px] uppercase tracking-wider sticky top-0">Same Member / Contact Orders</div>`;
+                html += sameCustomer.map(o => renderCandidate(o, true)).join('');
+            }
+            if (dispatchedOthers.length) {
+                html += `<div class="px-3 py-1.5 bg-slate-100 text-slate-600 font-bold text-[10px] uppercase tracking-wider sticky top-0">Dispatched / Shoppy Orders (With Tracking)</div>`;
+                html += dispatchedOthers.slice(0, 40).map(o => renderCandidate(o, false)).join('');
+            }
+            if (pendingOthers.length && (q || !dispatchedOthers.length)) {
+                html += `<div class="px-3 py-1.5 bg-amber-50 text-amber-800 font-bold text-[10px] uppercase tracking-wider sticky top-0">Other Pending Orders</div>`;
+                html += pendingOthers.slice(0, 20).map(o => renderCandidate(o, false)).join('');
+            }
+
+            listEl.innerHTML = html || `<div class="p-6 text-center text-slate-400">No matching orders found.</div>`;
+        }
+
+        async function confirmWithOrderLink(parentId) {
+            const ids = (document.getElementById('withModalChildIds').value || '').split(',').map(s => parseInt(s, 10)).filter(n => !isNaN(n));
+            if (!ids.length || !parentId) return;
+
+            try {
+                const res = await fetch('/admin/api/orders-v2/link-with-order', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids, withOrderId: parentId })
+                });
+                const result = await res.json();
+                if (result.success) {
+                    selectedIdsSet.clear();
+                    allOrders = sortOrdersLatestFirst(result.orders);
+                    applyFilterAndSort();
+                    if (withDialog.open) withDialog.close();
+                } else {
+                    alert(result.msg || 'Failed to link With Order.');
+                }
+            } catch (err) {
+                alert('Server error linking With Order.');
+            }
+        }
+
+        async function quickMarkShoppy(orderId) {
+            try {
+                const res = await fetch('/admin/api/orders-v2/update-status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids: [orderId], status: 'SHOPPY', trackingNo: 'SHOP PICKUP' })
+                });
+                const result = await res.json();
+                if (result.success) {
+                    allOrders = sortOrdersLatestFirst(result.orders);
+                    applyFilterAndSort();
+                } else {
+                    alert(result.msg || 'Failed to move to Shoppy.');
+                }
+            } catch (err) {
+                alert('Server error moving order to Shoppy.');
+            }
+        }
+
+        document.getElementById('btnBulkShoppee')?.addEventListener('click', async function () {
+            const selectedIds = Array.from(selectedIdsSet);
+            if (!selectedIds.length) return;
+            if (!confirm(`Move ${selectedIds.length} selected order(s) to Shoppy (SHOP PICKUP)?`)) return;
+
+            this.disabled = true;
+            try {
+                const res = await fetch('/admin/api/bulk-shoppee-orders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids: selectedIds })
+                });
+                const result = await res.json();
+                if (result.success) {
+                    selectedIdsSet.clear();
+                    allOrders = sortOrdersLatestFirst(result.orders);
+                    applyFilterAndSort();
+                } else {
+                    alert(result.msg || 'Update failed!');
+                }
+            } finally {
+                this.disabled = false;
+            }
+        });
+
+        document.getElementById('btnBulkDelete')?.addEventListener('click', async function () {
+            const selectedIds = Array.from(selectedIdsSet);
+            if (!selectedIds.length) return;
+            if (!confirm(`Warning! Permanently delete ${selectedIds.length} selected order(s)?`)) return;
+
+            this.disabled = true;
+            try {
+                const res = await fetch('/admin/api/delete-multiple-orders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids: selectedIds })
+                });
+                const result = await res.json();
+                if (result.success) {
+                    selectedIdsSet.clear();
+                    allOrders = sortOrdersLatestFirst(result.orders);
+                    applyFilterAndSort();
+                } else {
+                    alert(result.msg || 'Delete failed!');
+                }
+            } finally {
+                this.disabled = false;
+            }
+        });
+
+        // Native <dialog> Init
+        (function initDialogs() {
+            if (!('closedBy' in HTMLDialogElement.prototype)) {
+                const isOutside = (e, dialog) => {
+                    const r = dialog.getBoundingClientRect();
+                    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+                };
+                for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+                    let pressedOutside = false;
+                    dialog.addEventListener('pointerdown', (e) => { pressedOutside = isOutside(e, dialog); });
+                    dialog.addEventListener('pointerup', (e) => { if (pressedOutside && isOutside(e, dialog)) dialog.close(); });
+                }
+            }
+            document.querySelectorAll('dialog.v2-dialog').forEach(d => d.addEventListener('close', () => { d.returnValue = ''; }));
+            document.querySelectorAll('[data-dialog-close]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const target = document.getElementById(btn.getAttribute('data-dialog-close'));
+                    if (target && target.open) target.close();
+                });
+            });
+        })();
+
+        // Status Move Dialog
+        const statusDialog = document.getElementById('statusActionDialog');
+
+        function openStatusDialog(ids, targetState) {
+            document.getElementById('statusTargetIds').value = ids.join(',');
+            document.getElementById('statusTargetState').value = targetState;
+            document.getElementById('statusTrackingInput').value = targetState === 'SHOPPY' ? 'SHOP PICKUP' : '';
+            document.getElementById('statusNoteInput').value = '';
+
+            const labelMap = {
+                PENDING: 'Move to Pending Dispatch',
+                WAITING: 'Move to Waiting',
+                DISPATCHED: 'Move to Dispatched Order',
+                SHOPPY: 'Move to Shoppy',
+                RETURNED: 'Move to Returned Order',
+                REDISPATCHED: 'Move to Redispatched'
+            };
+            document.getElementById('statusActionSummary').textContent = targetState === 'PENDING'
+                ? `Move to Pending Dispatch (${ids.length} order${ids.length > 1 ? 's' : ''}) — Clears any existing tracking number so it can be packed again.`
+                : `${labelMap[targetState] || targetState} (${ids.length} order${ids.length > 1 ? 's' : ''})`;
+            document.getElementById('statusTrackingFieldWrap').style.display = (targetState === 'RETURNED' || targetState === 'PENDING' || targetState === 'WAITING') ? 'none' : 'block';
+
+            if (ids.length === 1 && targetState === 'DISPATCHED') {
+                const ord = allOrders.find(o => o.id === ids[0]);
+                if (ord && ord.tracking_no) document.getElementById('statusTrackingInput').value = ord.tracking_no;
+            }
+            statusDialog.showModal();
+        }
+
+        document.getElementById('statusActionForm')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const ids = (document.getElementById('statusTargetIds').value || '').split(',').map(s => parseInt(s, 10)).filter(n => !isNaN(n));
+            const status = document.getElementById('statusTargetState').value;
+            const trackingVal = document.getElementById('statusTrackingInput').value.trim();
+            const note = document.getElementById('statusNoteInput').value.trim();
+            const btn = document.getElementById('btnConfirmStatusAction');
+
+            btn.disabled = true;
+            btn.textContent = 'Updating...';
+            try {
+                const payload = { ids, status, note };
+                if (trackingVal) payload.trackingNo = trackingVal;
+                const res = await fetch('/admin/api/orders-v2/update-status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await res.json();
+                if (result.success) {
+                    selectedIdsSet.clear();
+                    allOrders = sortOrdersLatestFirst(result.orders);
+                    applyFilterAndSort();
+                    statusDialog.close();
+                } else {
+                    alert(result.msg || 'Update failed.');
+                }
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Confirm';
+            }
+        });
+
+        // Edit Modal
+        const editDialog = document.getElementById('editOrderDialog');
 
         function formatMemberIdInput(el) {
             let raw = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-            if (!raw) {
-                el.value = '';
-                return;
-            }
-            if (raw === 'A' || raw === 'AV') {
-                el.value = raw;
-                return;
-            }
-            if (raw.startsWith('AV')) {
-                let num = raw.slice(2).replace(/[^0-9]/g, '').slice(0, 6);
-                el.value = 'AV' + num;
-            } else {
-                let num = raw.replace(/[^0-9]/g, '').slice(0, 6);
-                el.value = num.length > 0 ? 'AV' + num : '';
-            }
+            if (!raw) { el.value = ''; return; }
+            if (raw === 'A' || raw === 'AV') { el.value = raw; return; }
+            el.value = raw.startsWith('AV')
+                ? 'AV' + raw.slice(2).replace(/[^0-9]/g, '').slice(0, 6)
+                : (raw.replace(/[^0-9]/g, '').slice(0, 6) ? 'AV' + raw.replace(/[^0-9]/g, '').slice(0, 6) : '');
         }
 
-        const editModal = document.getElementById('editOrderModal');
-
-        document.addEventListener('click', function(e) {
+        document.addEventListener('click', async (e) => {
             const editBtn = e.target.closest('.btn-edit-order');
             if (editBtn) {
-                document.getElementById('editOrderId').value = editBtn.getAttribute('data-id');
-                document.getElementById('editOrderDate').value = editBtn.getAttribute('data-date');
-                document.getElementById('editMemberId').value = editBtn.getAttribute('data-memberid');
-                document.getElementById('editName').value = editBtn.getAttribute('data-name');
-                document.getElementById('editPv').value = editBtn.getAttribute('data-pv');
-                document.getElementById('editAmount').value = editBtn.getAttribute('data-amount');
-                document.getElementById('editTrackingNo').value = editBtn.getAttribute('data-tracking') || '';
+                const id = parseInt(editBtn.getAttribute('data-edit-id'), 10);
+                const item = allOrders.find(o => o.id === id);
+                if (!item) return;
 
+                document.getElementById('editOrderId').value = item.id;
+                document.getElementById('editWithOrderNo').value = item.with_order_no || '';
+                document.getElementById('editOrderDate').value = item.order_date || '';
+                document.getElementById('editMemberId').value = item.member_id || '';
+                document.getElementById('editName').value = item.name || '';
+                document.getElementById('editPv').value = item.pv || '0';
+                document.getElementById('editAmount').value = item.amount || '0';
+                document.getElementById('editTrackingNo').value = item.tracking_no || '';
+                document.getElementById('editDispatchStatus').value = item.dispatch_status || '';
                 toggleWithSelector(false);
-                editModal.classList.remove('hidden');
-                editModal.classList.add('flex');
+                editDialog.showModal();
+                return;
+            }
+
+            const delBtn = e.target.closest('.btn-delete-order');
+            if (delBtn) {
+                const id = delBtn.getAttribute('data-order-id');
+                if (id && confirm('Are you sure you want to delete this order?')) {
+                    const res = await fetch('/admin/api/delete-order/' + id, { method: 'DELETE' });
+                    const result = await res.json();
+                    if (result.success) {
+                        allOrders = sortOrdersLatestFirst(result.orders);
+                        applyFilterAndSort();
+                    }
+                }
             }
         });
 
-        document.getElementById('btnCloseOrderModal').addEventListener('click', closeEditModal);
-        document.getElementById('btnCancelOrderModal').addEventListener('click', closeEditModal);
-
-        function closeEditModal() {
-            toggleWithSelector(false);
-            editModal.classList.add('hidden');
-            editModal.classList.remove('flex');
-        }
-
-        // 🔗 With... Parcel Linking Helpers
         function setEditTrackingShoppee() {
             document.getElementById('editTrackingNo').value = 'SHOP PICKUP';
+            document.getElementById('editWithOrderNo').value = '';
+            document.getElementById('editDispatchStatus').value = 'SHOPPY';
             toggleWithSelector(false);
         }
-
         function clearEditTracking() {
             document.getElementById('editTrackingNo').value = '';
+            document.getElementById('editWithOrderNo').value = '';
             toggleWithSelector(false);
         }
 
         let withOrdersCache = [];
-
         function toggleWithSelector(forceState) {
             const container = document.getElementById('withSelectorContainer');
             if (!container) return;
             const willShow = forceState !== undefined ? forceState : container.classList.contains('hidden');
             if (willShow) {
                 container.classList.remove('hidden');
-                populateWithOrdersList();
+                const currentId = parseInt(document.getElementById('editOrderId')?.value || '0', 10);
+                const currentMemberId = (document.getElementById('editMemberId')?.value || '').trim().toUpperCase();
+                withOrdersCache = (allOrders || []).filter(o => o.id !== currentId);
+                renderWithOrdersList(withOrdersCache, currentMemberId);
                 setTimeout(() => document.getElementById('withSearchInput')?.focus(), 50);
             } else {
                 container.classList.add('hidden');
             }
         }
 
-        function populateWithOrdersList() {
-            const searchInput = document.getElementById('withSearchInput');
-            if (searchInput) searchInput.value = '';
-
-            const currentId = parseInt(document.getElementById('editOrderId')?.value || '0', 10);
-            const currentMemberId = (document.getElementById('editMemberId')?.value || '').trim().toUpperCase();
-
-            // Filter out the order being edited
-            withOrdersCache = (allOrders || []).filter(o => o.id !== currentId);
-            renderWithOrdersList(withOrdersCache, currentMemberId);
-        }
-
         function renderWithOrdersList(orders, currentMemberId) {
             const listEl = document.getElementById('withOrdersList');
             if (!listEl) return;
-
-            if (orders.length === 0) {
-                listEl.innerHTML = `<div class="p-3 text-center text-slate-400 text-xs">No matching orders found.</div>`;
-                return;
-            }
-
-            // Separate same-member orders and other orders
-            const sameMemberOrders = currentMemberId ? orders.filter(o => (o.member_id || '').toUpperCase().trim() === currentMemberId) : [];
-            const otherOrders = currentMemberId ? orders.filter(o => (o.member_id || '').toUpperCase().trim() !== currentMemberId) : orders;
-
-            let html = '';
-
-            if (sameMemberOrders.length > 0) {
-                html += `
-                    <div class="px-2.5 py-1 bg-purple-100 text-purple-900 font-extrabold text-[10px] uppercase tracking-wider flex items-center gap-1 sticky top-0 z-10 shadow-2xs">
-                        <i class="fa-solid fa-star text-amber-500 text-[9px]"></i> Same Member Orders (${currentMemberId}):
-                    </div>
-                `;
-                html += sameMemberOrders.map(o => renderWithOrderItem(o, true)).join('');
-            }
-
-            if (otherOrders.length > 0) {
-                if (sameMemberOrders.length > 0) {
-                    html += `
-                        <div class="px-2.5 py-1 bg-slate-100 text-slate-600 font-bold text-[10px] uppercase tracking-wider sticky top-0 z-10">
-                            Other Recent Orders:
-                        </div>
-                    `;
-                }
-                html += otherOrders.slice(0, 50).map(o => renderWithOrderItem(o, false)).join('');
-            }
-
-            listEl.innerHTML = html;
-        }
-
-        function renderWithOrderItem(o, isSameMember) {
-            const trk = (o.tracking_no || '').trim();
-            const safeOrderNo = (o.order_no || 'ORD-' + o.id).replace(/'/g, "\\'");
-            const safeTracking = trk.replace(/'/g, "\\'");
-
-            return `
-                <div onclick="selectWithOrder('${safeOrderNo}', '${safeTracking}')" 
-                     class="p-2 hover:bg-purple-50 cursor-pointer transition-colors flex items-center justify-between gap-2 text-xs select-none">
-                    <div class="min-w-0">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="font-mono font-bold ${isSameMember ? 'text-purple-700 bg-purple-50 border border-purple-200' : 'text-slate-800 bg-slate-100'} px-1.5 py-0.2 rounded text-[11px]">${o.order_no || '-'}</span>
-                            <span class="font-black text-slate-900 uppercase truncate max-w-[150px]">${o.name || '-'}</span>
-                            <span class="text-blue-700 font-mono text-[10px]">${o.member_id || ''}</span>
-                        </div>
-                        <div class="text-[10px] text-slate-400 font-mono mt-0.5">
-                            ${o.order_date || ''} ${o.amount ? '• ₹' + o.amount : ''}
-                        </div>
-                    </div>
-                    <div class="text-right flex-shrink-0">
-                        ${trk 
-                            ? `<span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold ${trk.toUpperCase().includes('SHOP') ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-blue-50 text-blue-700 border border-blue-200'}">${trk}</span>` 
-                            : `<span class="text-[10px] text-amber-700 font-medium">No tracking</span>`}
-                    </div>
-                </div>
-            `;
+            if (!orders.length) { listEl.innerHTML = `<div class="p-3 text-center text-slate-400">No matching orders.</div>`; return; }
+            const same = currentMemberId ? orders.filter(o => (o.member_id || '').toUpperCase().trim() === currentMemberId) : [];
+            const other = currentMemberId ? orders.filter(o => (o.member_id || '').toUpperCase().trim() !== currentMemberId) : orders;
+            const renderItem = o => {
+                const trk = (o.tracking_no || '').trim();
+                const safeOrd = (o.order_no || 'ORD-' + o.id).replace(/'/g, "\\'");
+                const safeTrk = trk.replace(/'/g, "\\'");
+                return `<div onclick="selectWithOrder('${safeOrd}', '${safeTrk}')" class="p-2 hover:bg-purple-50 cursor-pointer flex items-center justify-between gap-2">
+                    <div><span class="font-mono font-bold text-slate-800">${escHtml(o.order_no || '-')}</span> <span class="text-slate-600">${escHtml(o.name || '')}</span></div>
+                    <span class="text-[10px] font-mono text-blue-700">${escHtml(trk || 'No tracking')}</span>
+                </div>`;
+            };
+            listEl.innerHTML = [...same, ...other.slice(0, 40)].map(renderItem).join('');
         }
 
         function selectWithOrder(orderNo, trackingNo) {
-            const input = document.getElementById('editTrackingNo');
-            if (!input) return;
-
-            let withText = `WITH ${orderNo}`;
-            if (trackingNo && !trackingNo.toUpperCase().includes('SHOP') && !trackingNo.toUpperCase().startsWith('WITH')) {
-                withText = `WITH ${orderNo} (${trackingNo})`;
-            }
-
-            input.value = withText;
+            const trk = (trackingNo || '').trim().toUpperCase();
+            document.getElementById('editWithOrderNo').value = (orderNo || '').trim().toUpperCase();
+            document.getElementById('editTrackingNo').value = trk;
+            document.getElementById('editDispatchStatus').value = trk.includes('SHOP') ? 'SHOPPY' : 'DISPATCHED';
             toggleWithSelector(false);
-            input.focus();
         }
 
         function filterWithOrders(q) {
             const query = (q || '').toLowerCase().trim();
             const currentMemberId = (document.getElementById('editMemberId')?.value || '').trim().toUpperCase();
-
-            if (!query) {
-                renderWithOrdersList(withOrdersCache, currentMemberId);
-                return;
-            }
-
-            const filtered = withOrdersCache.filter(o => {
-                const no = (o.order_no || '').toLowerCase();
-                const trk = (o.tracking_no || '').toLowerCase();
-                const mem = (o.member_id || '').toLowerCase();
-                const nm = (o.name || '').toLowerCase();
-                return no.includes(query) || trk.includes(query) || mem.includes(query) || nm.includes(query);
-            });
-
-            renderWithOrdersList(filtered, currentMemberId);
+            if (!query) { renderWithOrdersList(withOrdersCache, currentMemberId); return; }
+            renderWithOrdersList(withOrdersCache.filter(o =>
+                [o.order_no, o.tracking_no, o.member_id, o.name].some(v => String(v || '').toLowerCase().includes(query))
+            ), currentMemberId);
         }
 
-        document.getElementById('editOrderForm').addEventListener('submit', async function(e) {
+        document.getElementById('editOrderForm')?.addEventListener('submit', async function (e) {
             e.preventDefault();
             const id = document.getElementById('editOrderId').value;
             const btn = document.getElementById('btnSaveOrderEdit');
-            
-            btn.innerText = "SAVING...";
+            btn.textContent = 'Saving...';
             btn.disabled = true;
-
-            const payload = {
-                orderDate: document.getElementById('editOrderDate').value,
-                memberId: document.getElementById('editMemberId').value,
-                name: document.getElementById('editName').value,
-                pv: document.getElementById('editPv').value,
-                amount: document.getElementById('editAmount').value,
-                trackingNo: document.getElementById('editTrackingNo').value.trim()
-            };
-
             try {
                 const res = await fetch(`/admin/api/update-order/${id}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
+                    body: JSON.stringify({
+                        orderDate: document.getElementById('editOrderDate').value,
+                        memberId: document.getElementById('editMemberId').value,
+                        name: document.getElementById('editName').value,
+                        pv: document.getElementById('editPv').value,
+                        amount: document.getElementById('editAmount').value,
+                        trackingNo: document.getElementById('editTrackingNo').value.trim(),
+                        dispatchStatus: document.getElementById('editDispatchStatus').value,
+                        withOrderNo: document.getElementById('editWithOrderNo').value.trim()
+                    })
                 });
                 const result = await res.json();
-
                 if (result.success) {
                     allOrders = sortOrdersLatestFirst(result.orders);
-                    applyFilter();
-                    closeEditModal();
+                    applyFilterAndSort();
+                    editDialog.close();
                 } else {
-                    alert("Error: " + result.msg);
+                    alert('Error: ' + result.msg);
                 }
-            } catch (err) {
-                console.error(err);
-                alert("Server error updating order.");
             } finally {
-                btn.innerText = "Save Changes";
+                btn.textContent = 'Save';
                 btn.disabled = false;
             }
         });
 
-        document.addEventListener('click', async function(e) {
-            const delBtn = e.target.closest('.btn-delete-order');
-            if (delBtn) {
-                const id = delBtn.getAttribute('data-order-id');
-                if (id && confirm("Are you sure you want to delete this order entry?")) {
-                    try {
-                        const res = await fetch('/admin/api/delete-order/' + id, { method: 'DELETE' });
-                        const result = await res.json();
-                        if (result.success) {
-                            allOrders = sortOrdersLatestFirst(result.orders);
-                            applyFilter();
-                        }
-                    } catch (err) {
-                        console.error(err);
-                    }
-                }
-            }
-        });
-
-        document.getElementById('selectAllCheckbox').addEventListener('change', function() {
-            const isChecked = this.checked;
-            document.querySelectorAll('.row-checkbox').forEach(cb => {
-                cb.checked = isChecked;
-            });
-            updateBulkDeleteButton();
-        });
-
-        document.addEventListener('change', function(e) {
-            if (e.target.classList.contains('row-checkbox')) {
-                updateBulkDeleteButton();
-            }
-        });
-
-        function updateBulkDeleteButton() {
-            const selectedCheckboxes = document.querySelectorAll('.row-checkbox:checked');
-            const bulkBtn = document.getElementById('btnBulkDelete');
-            const bulkShoppeeBtn = document.getElementById('btnBulkShoppee');
-            const counterSpan = document.getElementById('selectedCount');
-            const shoppeeCounterSpan = document.getElementById('selectedShoppeeCount');
-
-            if (selectedCheckboxes.length > 0) {
-                if (counterSpan) {
-                    counterSpan.innerText = selectedCheckboxes.length;
-                } else if (bulkBtn) {
-                    bulkBtn.innerHTML = `<i class="fa-solid fa-trash"></i> Delete Selected (<span id="selectedCount">${selectedCheckboxes.length}</span>)`;
-                }
-
-                if (shoppeeCounterSpan) {
-                    shoppeeCounterSpan.innerText = selectedCheckboxes.length;
-                } else if (bulkShoppeeBtn) {
-                    bulkShoppeeBtn.innerHTML = `<i class="fa-solid fa-shop"></i> Shoppee (<span id="selectedShoppeeCount">${selectedCheckboxes.length}</span>)`;
-                }
-
-                if (bulkShoppeeBtn) {
-                    bulkShoppeeBtn.classList.remove('hidden');
-                    bulkShoppeeBtn.classList.add('flex');
-                }
-                if (bulkBtn) {
-                    bulkBtn.classList.remove('hidden');
-                    bulkBtn.classList.add('flex');
-                }
-            } else {
-                if (bulkShoppeeBtn) {
-                    bulkShoppeeBtn.classList.add('hidden');
-                    bulkShoppeeBtn.classList.remove('flex');
-                }
-                if (bulkBtn) {
-                    bulkBtn.classList.add('hidden');
-                    bulkBtn.classList.remove('flex');
-                }
-                const selectAll = document.getElementById('selectAllCheckbox');
-                if (selectAll) selectAll.checked = false;
-            }
-        }
-
-        // 🏬 Bulk Shoppee / Shop Pickup Handler
-        document.getElementById('btnBulkShoppee')?.addEventListener('click', async function() {
-            const selectedCheckboxes = document.querySelectorAll('.row-checkbox:checked');
-            const selectedIds = Array.from(selectedCheckboxes).map(cb => parseInt(cb.value)).filter(id => !isNaN(id));
-
-            if (selectedIds.length === 0) return;
-
-            if (confirm(`Set ${selectedIds.length} selected orders as "SHOP PICKUP" (Shoppee)?`)) {
-                const origHtml = this.innerHTML;
-                this.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Updating...`;
-                this.disabled = true;
-
-                try {
-                    const res = await fetch('/admin/api/bulk-shoppee-orders', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ ids: selectedIds })
-                    });
-                    const result = await res.json();
-
-                    if (result.success) {
-                        allOrders = sortOrdersLatestFirst(result.orders);
-                        applyFilter();
-                    } else {
-                        alert(result.msg || "Bulk Shoppee update failed!");
-                    }
-                } catch (err) {
-                    console.error("Bulk Shoppee error:", err);
-                    alert("Server error during bulk Shoppee update.");
-                } finally {
-                    this.disabled = false;
-                    this.innerHTML = origHtml;
-                    updateBulkDeleteButton();
-                }
-            }
-        });
-
-        document.getElementById('btnBulkDelete').addEventListener('click', async function() {
-            const selectedCheckboxes = document.querySelectorAll('.row-checkbox:checked');
-            const selectedIds = Array.from(selectedCheckboxes).map(cb => parseInt(cb.value)).filter(id => !isNaN(id));
-
-            if (selectedIds.length === 0) return;
-
-            if (confirm(`Warning! Do you really want to delete all ${selectedIds.length} selected orders permanently?`)) {
-                this.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Deleting...`;
-                this.disabled = true;
-
-                try {
-                    const res = await fetch('/admin/api/delete-multiple-orders', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ ids: selectedIds })
-                    });
-                    const result = await res.json();
-
-                    if (result.success) {
-                        allOrders = sortOrdersLatestFirst(result.orders);
-                        applyFilter();
-                    } else {
-                        alert(result.msg || "Deletion failed!");
-                    }
-                } catch (err) {
-                    console.error("Bulk delete error:", err);
-                    alert("Server error during bulk delete.");
-                } finally {
-                    this.disabled = false;
-                    this.innerHTML = `<i class="fa-solid fa-trash"></i> Delete Selected (<span id="selectedCount">0</span>)`;
-                    updateBulkDeleteButton();
-                }
-            }
-        });
-
-        // 🚀 Real-Time Live Sync Engine Controller
-        const syncModal = document.getElementById('syncProgressModal');
-        const progressBar = document.getElementById('syncProgressBar');
-        const percentText = document.getElementById('syncPercentText');
-        const stepText = document.getElementById('syncStepText');
-        const statPage = document.getElementById('statPage');
-        const statOrders = document.getElementById('statOrders');
-        const statStatus = document.getElementById('statStatus');
-        const terminalLog = document.getElementById('syncTerminalLog');
-        const btnModalDone = document.getElementById('btnSyncCompleteDone');
-        const btnModalClose = document.getElementById('btnSyncModalClose');
-        const modalSpinner = document.getElementById('modalSpinner');
-        const modalIconWrap = document.getElementById('modalIconWrap');
-
+        // Live Sync Stream Engine
         let activeEventSource = null;
 
-        function appendTerminalLog(msg, isError = false) {
-            const time = new Date().toLocaleTimeString();
-            const logLine = document.createElement('div');
-            logLine.className = 'flex items-start gap-2';
-            logLine.innerHTML = `
-                <span class="text-slate-500 font-mono text-[10px] flex-shrink-0">[${time}]</span>
-                <span class="${isError ? 'text-rose-400 font-bold' : 'text-emerald-300'}">${msg}</span>
-            `;
-            terminalLog.appendChild(logLine);
-            terminalLog.scrollTop = terminalLog.scrollHeight;
+        async function fetchOrdersListFromServer() {
+            try {
+                const res = await fetch('/admin/api/orders-list');
+                const data = await res.json();
+                if (data.success && Array.isArray(data.orders)) {
+                    allOrders = sortOrdersLatestFirst(data.orders);
+                    applyFilterAndSort();
+                }
+            } catch (err) {
+                console.error('Failed to refresh orders:', err);
+            }
         }
 
-        async function startLiveSync(mode) {
-            const syncModal = document.getElementById('syncProgressModal');
+        function startLiveStream(streamUrl, { title, modeLabel }) {
+            const syncDialog = document.getElementById('syncProgressDialog');
             const progressBar = document.getElementById('syncProgressBar');
             const percentText = document.getElementById('syncPercentText');
             const stepText = document.getElementById('syncStepText');
@@ -1328,241 +1466,108 @@
             const modalIconWrap = document.getElementById('modalIconWrap');
             const modalTitle = document.getElementById('modalTitle');
 
-            // Reset modal state
-            if (progressBar) {
-                progressBar.style.width = '0%';
-                progressBar.className = 'h-full bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transition-all duration-300 ease-out shadow-xs';
-            }
-            if (percentText) percentText.innerText = '0%';
-            if (stepText) stepText.innerText = mode === 'wipe_all' ? 'Initiating full wipe & catalog sync...' : 'Starting sync for new orders...';
-            if (statPage) statPage.innerText = '-';
-            if (statOrders) statOrders.innerText = '0';
-            if (statStatus) {
-                statStatus.innerText = 'CONNECTING';
-                statStatus.className = 'text-xs font-black text-blue-600 font-mono mt-1 uppercase tracking-wide';
-            }
-            if (terminalLog) terminalLog.innerHTML = '';
-            
-            if (modalSpinner) modalSpinner.className = 'fa-solid fa-rotate fa-spin';
-            if (modalIconWrap) modalIconWrap.className = 'h-9 w-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-sm border border-blue-200';
+            progressBar.style.width = '0%';
+            percentText.textContent = '0%';
+            stepText.textContent = 'Starting sync...';
+            statPage.textContent = modeLabel;
+            statOrders.textContent = '0';
+            statStatus.textContent = 'ACTIVE';
+            terminalLog.innerHTML = '';
+            modalSpinner.className = 'fa-solid fa-rotate fa-spin';
+            modalIconWrap.className = 'h-9 w-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-sm border border-blue-200';
+            btnModalDone.classList.add('hidden');
+            btnModalClose.classList.add('hidden');
+            modalTitle.textContent = title;
+            if (!syncDialog.open) syncDialog.showModal();
 
-            if (btnModalDone) btnModalDone.classList.add('hidden');
-            if (btnModalClose) btnModalClose.classList.add('hidden');
-
-            if (modalTitle) modalTitle.innerText = mode === 'wipe_all' ? 'Wipe & Full Re-sync in Progress' : 'Syncing New Orders';
-            
-            // Show modal immediately
-            if (syncModal) {
-                syncModal.classList.remove('hidden');
-                syncModal.classList.add('flex');
-            }
-
-            appendTerminalLog(`🚀 [Sync Engine] Initialized in ${mode.toUpperCase()} mode.`);
-            appendTerminalLog(`🌐 Connecting to Avira Admin portal...`);
-
-            if (activeEventSource) {
-                activeEventSource.close();
-            }
-
-            activeEventSource = new EventSource(`/admin/api/order-sync-stream?mode=${encodeURIComponent(mode)}`);
-
-            activeEventSource.onmessage = async function(event) {
-                try {
-                    const data = JSON.parse(event.data);
-
-                    if (data.percent !== undefined) {
-                        progressBar.style.width = `${data.percent}%`;
-                        percentText.innerText = `${data.percent}%`;
-                    }
-
-                    if (data.message) {
-                        stepText.innerText = data.message;
-                        appendTerminalLog(data.message, data.step === 'error');
-                    }
-
-                    if (data.page) {
-                        statPage.innerText = `${data.page} / ${data.totalPages || data.maxPages || '?'}`;
-                    }
-
-                    if (data.totalNewAdded !== undefined) {
-                        statOrders.innerText = data.totalNewAdded;
-                    }
-
-                    if (data.step) {
-                        statStatus.innerText = data.step.toUpperCase();
-                    }
-
-                    // On Successful Completion
-                    if (data.step === 'done') {
-                        activeEventSource.close();
-                        progressBar.style.width = '100%';
-                        percentText.innerText = '100%';
-                        statStatus.innerText = 'COMPLETED';
-                        statStatus.className = 'text-xs font-black text-emerald-600 font-mono mt-1 uppercase tracking-wide';
-                        
-                        modalSpinner.className = 'fa-solid fa-check text-emerald-600';
-                        modalIconWrap.className = 'h-9 w-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-sm border border-emerald-200';
-
-                        btnModalDone.classList.remove('hidden');
-                        btnModalClose.classList.remove('hidden');
-
-                        // Automatically fetch and render fresh latest orders
-                        await fetchOrdersListFromServer();
-                    }
-
-                    // On Error
-                    if (data.step === 'error') {
-                        activeEventSource.close();
-                        statStatus.innerText = 'ERROR';
-                        statStatus.className = 'text-xs font-black text-rose-600 font-mono mt-1 uppercase tracking-wide';
-                        modalSpinner.className = 'fa-solid fa-triangle-exclamation text-rose-600';
-                        modalIconWrap.className = 'h-9 w-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-sm border border-rose-200';
-                        btnModalClose.classList.remove('hidden');
-                    }
-
-                } catch (e) {
-                    console.error('Error parsing sync event:', e);
-                }
+            const appendLog = (msg, isError = false) => {
+                const div = document.createElement('div');
+                div.className = isError ? 'text-rose-400 font-bold' : 'text-emerald-300';
+                div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+                terminalLog.appendChild(div);
+                terminalLog.scrollTop = terminalLog.scrollHeight;
             };
 
-            activeEventSource.onerror = async function() {
-                if (activeEventSource.readyState === EventSource.CLOSED) {
-                    btnModalClose.classList.remove('hidden');
-                    btnModalDone.classList.remove('hidden');
-                } else {
-                    appendTerminalLog("Stream connection closed or completed.", false);
+            if (activeEventSource) activeEventSource.close();
+            activeEventSource = new EventSource(streamUrl);
+            activeEventSource.onmessage = async (event) => {
+                const data = JSON.parse(event.data);
+                if (data.percent !== undefined) {
+                    progressBar.style.width = `${data.percent}%`;
+                    percentText.textContent = `${data.percent}%`;
+                }
+                if (data.message) {
+                    stepText.textContent = data.message;
+                    appendLog(data.message, data.step === 'error');
+                }
+                if (data.totalNewAdded !== undefined) statOrders.textContent = data.totalNewAdded;
+                if (data.step) statStatus.textContent = data.step.toUpperCase();
+
+                if (data.step === 'done') {
                     activeEventSource.close();
-                    btnModalClose.classList.remove('hidden');
+                    progressBar.style.width = '100%';
+                    percentText.textContent = '100%';
+                    statStatus.textContent = 'DONE';
+                    modalSpinner.className = 'fa-solid fa-check text-emerald-600';
                     btnModalDone.classList.remove('hidden');
+                    btnModalClose.classList.remove('hidden');
                     await fetchOrdersListFromServer();
+                } else if (data.step === 'error') {
+                    activeEventSource.close();
+                    statStatus.textContent = 'ERROR';
+                    modalSpinner.className = 'fa-solid fa-triangle-exclamation text-rose-600';
+                    btnModalClose.classList.remove('hidden');
                 }
+            };
+            activeEventSource.onerror = async () => {
+                if (activeEventSource) activeEventSource.close();
+                btnModalClose.classList.remove('hidden');
+                btnModalDone.classList.remove('hidden');
+                await fetchOrdersListFromServer();
             };
         }
 
-        // Option 1 Button: Sync New Orders
-        const btnSyncNew = document.getElementById('btnSyncNew');
-        if (btnSyncNew) {
-            btnSyncNew.addEventListener('click', () => startLiveSync('new'));
-        }
-
-        // Option 2 Button: Wipe & Sync All
-        const btnWipeAll = document.getElementById('btnWipeAll');
-        if (btnWipeAll) {
-            btnWipeAll.addEventListener('click', async () => {
-                const confirmed = confirm("⚠️ WARNING: Wipe & Sync All\n\nThis will completely DELETE all current records from Orders Master immediately and re-download all orders from Avira Website.\n\nAre you sure you want to proceed?");
-                if (confirmed) {
-                    // Wipe immediately so UI and DB are emptied right away
-                    await executeInstantWipe();
-                    // Launch full catalog re-sync
-                    startLiveSync('wipe_all');
-                }
-            });
-        }
-
-        // ⏸️ Toggle Auto-Sync Button Handler (Pause / Resume)
-        const btnToggleAutoSync = document.getElementById('btnToggleAutoSync');
-        if (btnToggleAutoSync) {
-            btnToggleAutoSync.addEventListener('click', async function() {
-                this.disabled = true;
-                try {
-                    const res = await fetch('/admin/api/toggle-auto-sync', { method: 'POST' });
-                    const data = await res.json();
-                    if (data.success) {
-                        const isEnabled = data.isAutoSyncEnabled;
-                        const badge = document.getElementById('autoSyncBadge');
-                        const dot = document.getElementById('autoSyncDot');
-                        const badgeText = document.getElementById('autoSyncBadgeText');
-                        const icon = document.getElementById('toggleSyncIcon');
-                        const text = document.getElementById('toggleSyncText');
-
-                        if (isEnabled) {
-                            badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700';
-                            dot.className = 'h-2 w-2 rounded-full bg-emerald-500 animate-pulse';
-                            badgeText.innerText = 'Auto-Sync Active (5m)';
-                            icon.className = 'fa-solid fa-pause text-amber-600 text-[9px]';
-                            text.innerText = 'Pause';
-                        } else {
-                            badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700';
-                            dot.className = 'h-2 w-2 rounded-full bg-amber-500';
-                            badgeText.innerText = 'Auto-Sync Paused';
-                            icon.className = 'fa-solid fa-play text-emerald-600 text-[9px]';
-                            text.innerText = 'Resume';
-                        }
-                    } else {
-                        alert(data.msg || 'Unable to toggle auto-sync.');
-                    }
-                } catch (e) {
-                    console.error('Toggle error:', e);
-                    alert('Server error toggling auto-sync.');
-                } finally {
-                    this.disabled = false;
-                }
-            });
-        }
-
-        // Modal Close & Done Button Listeners
-        const closeModal = async () => {
-            syncModal.classList.add('hidden');
-            syncModal.classList.remove('flex');
+        document.getElementById('btnSyncNew')?.addEventListener('click', () => {
+            startLiveStream('/admin/api/order-sync-stream?mode=new', { title: 'Syncing New Orders', modeLabel: 'NEW ORDERS' });
+        });
+        document.getElementById('btnSyncDetailsPending')?.addEventListener('click', () => {
+            startLiveStream('/admin/api/orders-v2/sync-details-stream?scope=pending', { title: 'Syncing Missing Details (Items, Mobile, PIN)', modeLabel: 'DETAILS' });
+        });
+        document.getElementById('btnSyncCompleteDone')?.addEventListener('click', async () => {
+            const syncDialog = document.getElementById('syncProgressDialog');
+            if (syncDialog.open) syncDialog.close();
             await fetchOrdersListFromServer();
-        };
-
-        if (btnModalDone) btnModalDone.addEventListener('click', closeModal);
-        // 📋 1-Click Copy Master Tracking Numbers for India Post Bulk Tracking
-        async function copyMasterTrackingNumbers() {
-            const btn = document.getElementById('btnCopyAllTrackings');
-            const icon = document.getElementById('copyMasterIcon');
-            const text = document.getElementById('copyMasterText');
-            
+        });
+        document.getElementById('btnToggleAutoSync')?.addEventListener('click', async function () {
+            this.disabled = true;
             try {
-                if (btn) btn.disabled = true;
-                if (text) text.innerText = 'Fetching IDs...';
-
-                const res = await fetch('/admin/api/tracking-numbers-list');
+                const res = await fetch('/admin/api/toggle-auto-sync', { method: 'POST' });
                 const data = await res.json();
-                
-                let list = [];
-                if (data.success && data.active && data.active.length > 0) {
-                    list = data.active;
-                } else if (data.success && data.all && data.all.length > 0) {
-                    list = data.all;
-                } else {
-                    const localList = [];
-                    allOrders.forEach(o => {
-                        const trk = (o.tracking_no || '').trim().toUpperCase();
-                        if (trk && trk !== 'SHOP PICKUP' && trk !== 'PENDING' && trk !== '-') {
-                            localList.push(trk);
-                        }
-                    });
-                    list = [...new Set(localList)];
+                if (data.success) {
+                    const on = data.isAutoSyncEnabled;
+                    document.getElementById('autoSyncBadge').className = on
+                        ? 'inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700'
+                        : 'inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700';
+                    document.getElementById('autoSyncDot').className = on ? 'h-2 w-2 rounded-full bg-emerald-500 animate-pulse' : 'h-2 w-2 rounded-full bg-amber-500';
+                    document.getElementById('autoSyncBadgeText').textContent = on ? 'Auto-Sync (5m)' : 'Auto-Sync Paused';
+                    document.getElementById('toggleSyncIcon').className = on ? 'fa-solid fa-pause text-amber-600 text-[9px]' : 'fa-solid fa-play text-emerald-600 text-[9px]';
+                    document.getElementById('toggleSyncText').textContent = on ? 'Pause' : 'Resume';
                 }
-
-                if (!list.length) {
-                    alert('No tracking numbers found to copy.');
-                    if (btn) btn.disabled = false;
-                    if (text) text.innerText = 'Copy Tracking IDs';
-                    return;
-                }
-
-                await navigator.clipboard.writeText(list.join('\n'));
-                if (icon) icon.className = 'fa-solid fa-check text-emerald-600';
-                if (text) text.innerText = `Copied ${list.length} IDs!`;
-                
-                setTimeout(() => {
-                    if (icon) icon.className = 'fa-regular fa-copy text-emerald-600';
-                    if (text) text.innerText = 'Copy Tracking IDs';
-                    if (btn) btn.disabled = false;
-                }, 2500);
-            } catch (err) {
-                console.error('Copy tracking numbers error:', err);
-                alert('Failed to copy tracking numbers: ' + err.message);
-                if (btn) btn.disabled = false;
-                if (text) text.innerText = 'Copy Tracking IDs';
+            } finally {
+                this.disabled = false;
             }
-        }
+        });
 
-        // Initial render on page load
-        renderPaginatedTable();
+        // Initial render & automatic recovery if SSR carrier was empty or restored from bfcache
+        applyFilterAndSort();
+        if (allOrders.length === 0) {
+            fetchOrdersListFromServer();
+        }
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted || allOrders.length === 0) {
+                fetchOrdersListFromServer();
+            }
+        });
     </script>
 </body>
 </html>

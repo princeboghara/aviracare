@@ -149,81 +149,45 @@ router.get('/live-tracking', checkAdmin, async (req, res) => {
     }
 });
 
-// 📋 Admin Orders Master View
-router.get('/orders-master', checkAdmin, async (req, res) => {
+// 📋 Shared Renderer for Separate Order Section Pages
+async function renderOrdersSectionPage(req, res, activeSection = 'PENDING') {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     try {
         const orderSyncBot = require('../config/order_sync');
-        const ordersRes = await db.query(`
-            WITH latest_cp AS (
-                SELECT DISTINCT ON (order_no)
-                    order_no, tracking, consignment_id
-                FROM consignment_parcels
-                WHERE order_no IS NOT NULL AND order_no != ''
-                ORDER BY order_no, id DESC
-            ),
-            latest_cp_by_trk AS (
-                SELECT DISTINCT ON (tracking)
-                    tracking, order_no, consignment_id
-                FROM consignment_parcels
-                WHERE tracking IS NOT NULL AND tracking != ''
-                ORDER BY tracking, id DESC
-            ),
-            latest_mb AS (
-                SELECT DISTINCT ON (order_no)
-                    order_no, tracking, consignment_id
-                FROM main_database
-                WHERE order_no IS NOT NULL AND order_no != ''
-                ORDER BY order_no, sr_no DESC
-            ),
-            latest_mb_by_trk AS (
-                SELECT DISTINCT ON (tracking)
-                    tracking, order_no, consignment_id
-                FROM main_database
-                WHERE tracking IS NOT NULL AND tracking != ''
-                ORDER BY tracking, sr_no DESC
-            )
-            SELECT 
-                om.*,
-                COALESCE(
-                    NULLIF(om.tracking_no, ''),
-                    NULLIF(ot.tracking_no, ''),
-                    NULLIF(cp.tracking, ''),
-                    NULLIF(mb.tracking, ''),
-                    ''
-                ) as tracking_no,
-                COALESCE(c.consignment_no, '') as consignment_no,
-                COALESCE(c.title, '') as consignment_title,
-                COALESCE(c.dispatch_date, '') as dispatch_date,
-                c.id as consignment_id
-            FROM orders_master om
-            LEFT JOIN order_trackings ot ON (ot.order_no = om.order_no AND ot.tracking_no IS NOT NULL AND ot.tracking_no != '')
-            LEFT JOIN latest_cp cp ON (cp.order_no = om.order_no AND om.order_no != '')
-            LEFT JOIN latest_cp_by_trk cp_trk ON (
-                (cp_trk.tracking = om.tracking_no AND om.tracking_no != '' AND om.tracking_no != 'SHOP PICKUP')
-                OR (om.tracking_no LIKE 'WITH%' AND cp_trk.tracking = (regexp_match(om.tracking_no, '\\(([A-Z0-9]+)\\)'))[1])
-            )
-            LEFT JOIN latest_mb mb ON (mb.order_no = om.order_no AND om.order_no != '')
-            LEFT JOIN latest_mb_by_trk mb_trk ON (
-                (mb_trk.tracking = om.tracking_no AND om.tracking_no != '' AND om.tracking_no != 'SHOP PICKUP')
-                OR (om.tracking_no LIKE 'WITH%' AND mb_trk.tracking = (regexp_match(om.tracking_no, '\\(([A-Z0-9]+)\\)'))[1])
-            )
-            LEFT JOIN consignments c ON c.id = COALESCE(cp.consignment_id, cp_trk.consignment_id, mb.consignment_id, mb_trk.consignment_id)
-            ORDER BY 
-                CASE 
-                    WHEN om.order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(om.order_no FROM 5) AS INTEGER)
-                    ELSE om.id 
-                END DESC
-        `);
+        const ordersRes = await db.getOrdersMasterWithTracking();
         const syncStatus = await orderSyncBot.getStatus();
-        res.render('admin/orders_master', { orders: ordersRes.rows, syncStatus });
+        res.render('admin/orders_master', {
+            orders: ordersRes.rows,
+            syncStatus,
+            activeSection
+        });
     } catch (err) {
-        console.error("Fetch Orders Master Error:", err);
-        res.render('admin/orders_master', { orders: [], syncStatus: null });
+        console.error(`Fetch Orders (${activeSection}) Error:`, err);
+        res.render('admin/orders_master', {
+            orders: [],
+            syncStatus: null,
+            activeSection
+        });
     }
+}
+
+router.get('/orders-master', checkAdmin, (req, res) => res.redirect('/admin/orders/pending'));
+router.get('/orders/pending', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'PENDING'));
+router.get('/orders/waiting', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'WAITING'));
+router.get('/orders/dispatched', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'DISPATCHED'));
+router.get('/orders/shoppy', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'SHOPPY'));
+router.get('/orders/returned', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'RETURNED'));
+router.get('/orders/redispatched', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'REDISPATCHED'));
+router.get('/orders/all', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'ALL'));
+
+// Legacy redirect from /manual-entry to /consignment
+router.get('/manual-entry', checkAdmin, (req, res) => {
+    const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    return res.redirect('/admin/consignment' + qs);
 });
 
-// ✍️ Admin Manual Entry View
-router.get('/manual-entry', checkAdmin, async (req, res) => {
+// 📦 Admin Consignments & Manual Parcel Entry View
+router.get('/consignment', checkAdmin, async (req, res) => {
     try {
         const consignmentId = req.query.consignmentId ? parseInt(req.query.consignmentId, 10) : null;
 
@@ -245,7 +209,7 @@ router.get('/manual-entry', checkAdmin, async (req, res) => {
             if (cRes.rows.length > 0) {
                 activeConsignment = cRes.rows[0];
                 const pRes = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [consignmentId]);
-                activeParcels = pRes.rows;
+                activeParcels = await db.enrichRowsWithPincodes(pRes.rows);
             }
         }
 
@@ -263,17 +227,6 @@ router.get('/manual-entry', checkAdmin, async (req, res) => {
             activeParcels: [],
             consignmentId: null
         });
-    }
-});
-
-// 👥 Admin Customers & Members Directory View
-router.get('/customers', checkAdmin, async (req, res) => {
-    try {
-        const result = await db.query('SELECT * FROM customers ORDER BY id ASC');
-        res.render('admin/customers', { customers: result.rows });
-    } catch (err) {
-        console.error("Fetch Customers Error:", err);
-        res.render('admin/customers', { customers: [] });
     }
 });
 

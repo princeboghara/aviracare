@@ -8,15 +8,22 @@
         transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
-    /* ⚡ Desktop sidebar collapse styling */
+    /* ⚡ Desktop sidebar auto-collapse & hover-peek styling */
     body.sidebar-collapsed #adminSidebar {
         transform: translateX(-100%) !important;
+    }
+    body.sidebar-collapsed.sidebar-hover-open #adminSidebar {
+        transform: translateX(0) !important;
+        box-shadow: 0 20px 45px -12px rgba(15, 23, 42, 0.18);
     }
     body.sidebar-collapsed div[class*="lg:pl-64"] {
         padding-left: 0 !important;
     }
     body.sidebar-collapsed #sidebarExpandBtn {
         display: flex !important;
+    }
+    body.sidebar-collapsed.sidebar-hover-open #sidebarExpandBtn {
+        display: none !important;
     }
     div[class*="lg:pl-64"] {
         transition: padding-left 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -54,7 +61,7 @@
         transition: max-height 0.28s ease, opacity 0.2s ease;
     }
     .ref-accordion-open .ref-sub-menu {
-        max-height: 250px;
+        max-height: 360px;
         opacity: 1;
     }
     .ref-accordion-open .ref-chevron {
@@ -137,25 +144,54 @@
                 <span>Dashboard</span>
             </a>
 
-            <!-- 2. Consignments (Single Direct Link, Submenu Removed) -->
-            <a href="/admin/manual-entry" class="ref-nav-item">
+            <!-- 2. Consignments -->
+            <a href="/admin/consignment" class="ref-nav-item">
                 <i class="fa-solid fa-boxes-packing text-sm w-4 text-center"></i>
                 <span>Consignments</span>
             </a>
 
-            <!-- 3. Orders -->
-            <a href="/admin/orders-master" class="ref-nav-item">
-                <i class="fa-solid fa-receipt text-sm w-4 text-center"></i>
-                <span>Orders</span>
-            </a>
+            <!-- 3. Orders (Separate Pages per Section) -->
+            <div class="ref-accordion-item">
+                <button type="button" onclick="toggleRefAccordion(this)" class="ref-nav-item w-full justify-between cursor-pointer">
+                    <span class="flex items-center gap-3">
+                        <i class="fa-solid fa-receipt text-sm w-4 text-center"></i>
+                        <span>Orders</span>
+                    </span>
+                    <i class="fa-solid fa-chevron-down text-[10px] text-slate-400 ref-chevron transition-transform duration-200"></i>
+                </button>
+                <div class="ref-sub-menu pl-4 mt-1 space-y-0.5">
+                    <a href="/admin/orders/pending" class="ref-sub-link">
+                        <i class="fa-solid fa-clock text-[11px] w-3.5 text-center text-amber-500"></i>
+                        <span>1. Pending Dispatch</span>
+                    </a>
+                    <a href="/admin/orders/waiting" class="ref-sub-link">
+                        <i class="fa-solid fa-hourglass-half text-[11px] w-3.5 text-center text-orange-500"></i>
+                        <span>2. Waiting</span>
+                    </a>
+                    <a href="/admin/orders/dispatched" class="ref-sub-link">
+                        <i class="fa-solid fa-truck-fast text-[11px] w-3.5 text-center text-emerald-600"></i>
+                        <span>3. Dispatched Order</span>
+                    </a>
+                    <a href="/admin/orders/shoppy" class="ref-sub-link">
+                        <i class="fa-solid fa-shop text-[11px] w-3.5 text-center text-teal-600"></i>
+                        <span>4. Shoppy</span>
+                    </a>
+                    <a href="/admin/orders/returned" class="ref-sub-link">
+                        <i class="fa-solid fa-rotate-left text-[11px] w-3.5 text-center text-rose-600"></i>
+                        <span>5. Returned Order</span>
+                    </a>
+                    <a href="/admin/orders/redispatched" class="ref-sub-link">
+                        <i class="fa-solid fa-paper-plane text-[11px] w-3.5 text-center text-violet-600"></i>
+                        <span>6. Redispatched</span>
+                    </a>
+                    <a href="/admin/orders/all" class="ref-sub-link">
+                        <i class="fa-solid fa-layer-group text-[11px] w-3.5 text-center text-slate-500"></i>
+                        <span>All Orders</span>
+                    </a>
+                </div>
+            </div>
 
-            <!-- 4. Customers / Members Directory -->
-            <a href="/admin/customers" class="ref-nav-item">
-                <i class="fa-solid fa-users text-sm w-4 text-center"></i>
-                <span>Customers</span>
-            </a>
-
-            <!-- 5. Reports / Tracking -->
+            <!-- 4. Reports / Tracking -->
             <a href="/admin/live-tracking" class="ref-nav-item">
                 <i class="fa-solid fa-chart-simple text-sm w-4 text-center"></i>
                 <span>Reports</span>
@@ -198,6 +234,8 @@
     </div>
 </aside>
 
+<div id="sidebarHoverZone" class="hidden lg:block fixed top-0 bottom-0 left-0 w-3 z-40" aria-hidden="true"></div>
+
 <div id="sidebarOverlay" onclick="toggleMobileSidebar()" class="hidden fixed inset-0 bg-slate-950/30 backdrop-blur-xs z-40 lg:hidden transition-opacity duration-300"></div>
 
 <!-- ⚡ Quick Expand Toggle Floating Button (Desktop when sidebar is collapsed) -->
@@ -206,25 +244,72 @@
 </button>
 
 <script>
-    // 🖥️/📱 Unified Sidebar Toggle
+    // 🖥️/📱 Unified Sidebar Toggle & Auto-Collapse Engine
     function toggleSidebar() {
         if (window.innerWidth < 1024) {
             toggleMobileSidebar();
         } else {
+            document.body.classList.remove('sidebar-hover-open');
             document.body.classList.toggle('sidebar-collapsed');
-            const isCollapsed = document.body.classList.contains('sidebar-collapsed');
-            try {
-                localStorage.setItem('admin_sidebar_collapsed', isCollapsed ? 'true' : 'false');
-            } catch (e) {}
         }
     }
 
-    // Auto-restore desktop collapsed state as early as possible
-    try {
-        if (localStorage.getItem('admin_sidebar_collapsed') === 'true' && window.innerWidth >= 1024) {
-            document.body.classList.add('sidebar-collapsed');
+    // Auto-collapse sidebar on desktop by default for maximum table workspace
+    if (window.innerWidth >= 1024) {
+        document.body.classList.add('sidebar-collapsed');
+    }
+
+    (function initSidebarAutoCollapse() {
+        const sidebar = document.getElementById('adminSidebar');
+        const hoverZone = document.getElementById('sidebarHoverZone');
+        let closeTimer = null;
+
+        const openHoverPeek = () => {
+            if (window.innerWidth < 1024) return;
+            if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+            if (document.body.classList.contains('sidebar-collapsed')) {
+                document.body.classList.add('sidebar-hover-open');
+            }
+        };
+
+        const scheduleClosePeek = () => {
+            if (window.innerWidth < 1024) return;
+            if (closeTimer) clearTimeout(closeTimer);
+            closeTimer = setTimeout(() => {
+                document.body.classList.remove('sidebar-hover-open');
+            }, 220);
+        };
+
+        if (hoverZone) {
+            hoverZone.addEventListener('mouseenter', openHoverPeek);
         }
-    } catch (e) {}
+        if (sidebar) {
+            sidebar.addEventListener('mouseenter', () => {
+                if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+            });
+            sidebar.addEventListener('mouseleave', scheduleClosePeek);
+
+            // Auto-collapse immediately after clicking any sidebar navigation link
+            sidebar.querySelectorAll('a').forEach(link => {
+                link.addEventListener('click', () => {
+                    if (window.innerWidth >= 1024) {
+                        document.body.classList.add('sidebar-collapsed');
+                        document.body.classList.remove('sidebar-hover-open');
+                    }
+                });
+            });
+        }
+
+        // Auto-collapse when clicking anywhere outside the sidebar on desktop
+        document.addEventListener('click', (e) => {
+            if (window.innerWidth < 1024) return;
+            if (document.body.classList.contains('sidebar-collapsed') && !document.body.classList.contains('sidebar-hover-open')) return;
+            if (sidebar && sidebar.contains(e.target)) return;
+            if (e.target.closest('[onclick*="toggleSidebar"]') || e.target.closest('#sidebarExpandBtn')) return;
+            document.body.classList.add('sidebar-collapsed');
+            document.body.classList.remove('sidebar-hover-open');
+        });
+    })();
 
     function toggleRefAccordion(btn) {
         const item = btn.closest('.ref-accordion-item');
@@ -252,7 +337,10 @@
         const path = window.location.pathname;
         document.querySelectorAll("aside a").forEach(link => {
             const href = link.getAttribute("href");
-            if (href === path) {
+            const isMatch = href === path ||
+                (path === '/admin/orders-master' && href === '/admin/orders/pending') ||
+                (path === '/admin/manual-entry' && href === '/admin/consignment');
+            if (isMatch) {
                 link.classList.add(link.classList.contains('ref-sub-link') ? 'active-sub' : 'active-nav');
                 const parentAccordion = link.closest('.ref-accordion-item');
                 if (parentAccordion) {

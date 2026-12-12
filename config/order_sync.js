@@ -10,6 +10,14 @@
 const db = require('../db');
 const pool = db.pool || db;
 const logger = require('./logger');
+const {
+    parseOrdersTableRows,
+    parsePrintBillsHtml,
+    parsePrintLabelsHtml,
+    rewriteLabelSlipHtml
+} = require('./order_details_parser');
+
+const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 class AviraOrderSyncBot {
     constructor() {
@@ -120,135 +128,53 @@ class AviraOrderSyncBot {
     }
 
     /**
+     * 🌐 Authenticated GET helper with automatic session refresh on 302/401.
+     */
+    async fetchWithAuth(urlPath, onProgress = null) {
+        let cookies = await this.getAuthenticatedCookies(false, onProgress);
+        const url = urlPath.startsWith('http') ? urlPath : `${this.baseUrl}${urlPath}`;
+
+        const doFetch = (cookieStr) => fetch(url, {
+            headers: {
+                'Cookie': cookieStr,
+                'User-Agent': DEFAULT_USER_AGENT
+            },
+            redirect: 'manual'
+        });
+
+        let res = await doFetch(cookies);
+        if (res.status === 401 || res.status === 302) {
+            cookies = await this.getAuthenticatedCookies(true, onProgress);
+            res = await doFetch(cookies);
+        }
+
+        if (!res.ok) {
+            throw new Error(`Avira portal returned HTTP ${res.status} for ${urlPath}`);
+        }
+
+        return await res.text();
+    }
+
+    /**
      * 📥 Fetches ALL orders HTML in a single request using size=all
      * Target: https://aviraglobal.in/AVGControl/orders?status=ALL&size=all
      */
     async fetchAllOrdersHtml(onProgress = null) {
-        let cookies = await this.getAuthenticatedCookies(false, onProgress);
-        const url = `${this.baseUrl}/AVGControl/orders?status=ALL&size=all`;
-
-        let res = await fetch(url, {
-            headers: {
-                'Cookie': cookies,
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-            }
-        });
-
-        // Auto-refresh session if expired
-        if (res.status === 401 || res.status === 302) {
-            cookies = await this.getAuthenticatedCookies(true, onProgress);
-            res = await fetch(url, {
-                headers: {
-                    'Cookie': cookies,
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-                }
-            });
-        }
-
-        if (!res.ok) {
-            throw new Error(`Failed to fetch orders from size=all: HTTP ${res.status}`);
-        }
-
-        return await res.text();
+        return await this.fetchWithAuth('/AVGControl/orders?status=ALL&size=all', onProgress);
     }
 
     /**
      * 📥 Fetches HTML of a specific orders page (Fallback)
      */
     async fetchOrdersPageHtml(pageNumber = 1, onProgress = null) {
-        let cookies = await this.getAuthenticatedCookies(false, onProgress);
-        const url = `${this.baseUrl}/AVGControl/orders?status=ALL&page=${pageNumber}`;
-
-        let res = await fetch(url, {
-            headers: {
-                'Cookie': cookies,
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-            }
-        });
-
-        if (res.status === 401 || res.status === 302) {
-            cookies = await this.getAuthenticatedCookies(true, onProgress);
-            res = await fetch(url, {
-                headers: {
-                    'Cookie': cookies,
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-                }
-            });
-        }
-
-        if (!res.ok) {
-            throw new Error(`Failed to fetch orders page ${pageNumber}: HTTP ${res.status}`);
-        }
-
-        return await res.text();
+        return await this.fetchWithAuth(`/AVGControl/orders?status=ALL&page=${pageNumber}`, onProgress);
     }
 
     /**
      * 🧩 Parses table rows into structured order objects (Excludes Tracking Number!)
      */
     parseOrdersFromHtml(html) {
-        const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
-        const parsedOrders = [];
-
-        for (const row of rows) {
-            if (row.includes('<th') || !row.includes('ORD-')) continue;
-
-            try {
-                // 1. Order Number
-                const ordMatch = row.match(/data-value="(ORD-[0-9]+)"/i) || row.match(/<b>(ORD-[0-9]+)<\/b>/i);
-                const orderNo = ordMatch ? ordMatch[1].trim() : null;
-                if (!orderNo) continue;
-
-                // 2. Order Date (e.g. 23 Oct 2026)
-                const dateMatch = row.match(/<td data-value="[0-9-:\s]+">([^<]+)<\/td>/i);
-                let orderDate = dateMatch ? dateMatch[1].trim() : '';
-                if (!orderDate) {
-                    const fallbackDate = row.match(/data-value="([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2})"/i);
-                    orderDate = fallbackDate ? fallbackDate[1].trim() : '';
-                }
-
-                // 3. Member ID
-                const memberMatch = row.match(/members\?q=([A-Za-z0-9]+)/i);
-                const memberId = memberMatch ? memberMatch[1].trim().toUpperCase() : '';
-
-                // 4. Customer Name
-                const nameMatch = row.match(/<div style="font-size:\.8rem;color:var\(--av-muted\)">([^<]+)<\/div>/i);
-                let name = nameMatch ? nameMatch[1].trim() : '';
-                name = name.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#x27;/g, "'");
-
-                // 5. Total PV and Amount
-                const numRegex = /<td class="av-num" data-value="([^"]+)">/gi;
-                let numMatch;
-                const numValues = [];
-                while ((numMatch = numRegex.exec(row)) !== null) {
-                    numValues.push(numMatch[1].trim());
-                }
-
-                const pv = numValues[0] || '0';
-                const amount = numValues[1] || '0';
-
-                // 🛡️ Date Filter: Only retain orders on or after 1 September 2026 (skip older orders)
-                const parsedDate = new Date(orderDate).getTime();
-                const minSyncDate = new Date(2026, 8, 1, 0, 0, 0).getTime();
-                if (!isNaN(parsedDate) && parsedDate < minSyncDate) {
-                    continue;
-                }
-
-                // Notice: Tracking number is completely ignored and excluded per protocol!
-                parsedOrders.push({
-                    order_no: orderNo,
-                    order_date: orderDate,
-                    member_id: memberId,
-                    name: name,
-                    pv: pv,
-                    amount: amount
-                });
-            } catch (err) {
-                console.warn('⚠️ Error parsing order row:', err.message);
-            }
-        }
-
-        return parsedOrders;
+        return parseOrdersTableRows(html);
     }
 
     /**
@@ -287,22 +213,24 @@ class AviraOrderSyncBot {
                 SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
             `);
 
-            // Snapshot from main_database
+            // Snapshot from main_database (deduplicated per order_no)
             await pool.query(`
                 INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
-                SELECT order_no, tracking, member_id, NOW()
+                SELECT DISTINCT ON (order_no) order_no, tracking, member_id, NOW()
                 FROM main_database
                 WHERE order_no IS NOT NULL AND tracking IS NOT NULL AND TRIM(tracking) != ''
+                ORDER BY order_no, sr_no DESC
                 ON CONFLICT (order_no) DO UPDATE
                 SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
             `);
 
-            // Snapshot from consignment_parcels
+            // Snapshot from consignment_parcels (deduplicated per order_no)
             await pool.query(`
                 INSERT INTO order_trackings (order_no, tracking_no, member_id, updated_at)
-                SELECT order_no, tracking, member_id, NOW()
+                SELECT DISTINCT ON (order_no) order_no, tracking, member_id, NOW()
                 FROM consignment_parcels
                 WHERE order_no IS NOT NULL AND tracking IS NOT NULL AND TRIM(tracking) != ''
+                ORDER BY order_no, id DESC
                 ON CONFLICT (order_no) DO UPDATE
                 SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
             `);
@@ -321,8 +249,353 @@ class AviraOrderSyncBot {
     }
 
     /**
+     * 🧩 Upserts a chunk of parsed orders into orders_master and main_database.
+     */
+    async upsertOrdersChunk(chunk, trackingMap) {
+        const omValues = [];
+        const omPlaceholders = chunk.map((order, idx) => {
+            const offset = idx * 13;
+            const preservedTracking = trackingMap.get((order.order_no || '').toUpperCase().trim()) || '';
+            const initialDispatchStatus = preservedTracking
+                ? (preservedTracking.toUpperCase().includes('SHOP') ? 'SHOPPY' : 'DISPATCHED')
+                : 'PENDING';
+            omValues.push(
+                order.order_no,
+                order.order_date,
+                order.member_id,
+                order.name,
+                order.pv,
+                order.amount,
+                preservedTracking,
+                order.avg_order_id || null,
+                order.invoice_no || '',
+                order.order_type || '',
+                order.avg_payment_status || '',
+                order.avg_status || '',
+                initialDispatchStatus
+            );
+            return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, $${offset + 10}, $${offset + 11}, $${offset + 12}, $${offset + 13})`;
+        });
+
+        await pool.query(`
+            INSERT INTO orders_master (
+                order_no, order_date, member_id, name, pv, amount, tracking_no,
+                avg_order_id, invoice_no, order_type, avg_payment_status, avg_status, dispatch_status
+            )
+            VALUES ${omPlaceholders.join(', ')}
+            ON CONFLICT (order_no) DO UPDATE
+            SET tracking_no = CASE WHEN EXCLUDED.tracking_no != '' THEN EXCLUDED.tracking_no ELSE orders_master.tracking_no END,
+                avg_order_id = COALESCE(NULLIF(EXCLUDED.avg_order_id, ''), orders_master.avg_order_id),
+                invoice_no = COALESCE(NULLIF(EXCLUDED.invoice_no, ''), orders_master.invoice_no),
+                order_type = COALESCE(NULLIF(EXCLUDED.order_type, ''), orders_master.order_type),
+                avg_payment_status = COALESCE(NULLIF(EXCLUDED.avg_payment_status, ''), orders_master.avg_payment_status),
+                avg_status = COALESCE(NULLIF(EXCLUDED.avg_status, ''), orders_master.avg_status),
+                dispatch_status = COALESCE(orders_master.dispatch_status, EXCLUDED.dispatch_status)
+        `, omValues);
+
+        const mbValues = [];
+        const mbPlaceholders = chunk.map((order, idx) => {
+            const offset = idx * 7;
+            const preservedTracking = trackingMap.get((order.order_no || '').toUpperCase().trim()) || '';
+            mbValues.push(order.order_no, order.order_date, order.member_id, order.name, order.pv, order.amount, preservedTracking);
+            return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, 'Pending')`;
+        });
+
+        await pool.query(`
+            INSERT INTO main_database (order_no, order_date, member_id, name, pv, amount, tracking, delivery_status)
+            VALUES ${mbPlaceholders.join(', ')}
+            ON CONFLICT (order_no) DO UPDATE
+            SET tracking = CASE WHEN EXCLUDED.tracking != '' THEN EXCLUDED.tracking ELSE main_database.tracking END
+        `, mbValues);
+    }
+
+    /**
+     * 🔄 Backfills Avira order metadata (avg_order_id, invoice_no, order_type, etc.) on existing orders.
+     * Only updates rows that actually have missing or changed metadata.
+     */
+    async backfillLiveMetadata(liveOrders) {
+        if (!Array.isArray(liveOrders) || liveOrders.length === 0) return;
+
+        const existingMetaRes = await pool.query(
+            'SELECT order_no, avg_order_id, invoice_no, order_type, avg_payment_status, avg_status FROM orders_master WHERE order_no IS NOT NULL'
+        );
+        const existingMap = new Map();
+        for (const r of existingMetaRes.rows) {
+            existingMap.set(r.order_no, r);
+        }
+
+        const changed = liveOrders.filter(o => {
+            if (!o.order_no || !o.avg_order_id) return false;
+            const cur = existingMap.get(o.order_no);
+            if (!cur) return false;
+            return !cur.avg_order_id ||
+                (o.invoice_no && cur.invoice_no !== o.invoice_no) ||
+                (o.order_type && cur.order_type !== o.order_type) ||
+                (o.avg_payment_status && cur.avg_payment_status !== o.avg_payment_status) ||
+                (o.avg_status && cur.avg_status !== o.avg_status);
+        });
+
+        const CHUNK_SIZE = 200;
+        for (let i = 0; i < changed.length; i += CHUNK_SIZE) {
+            const chunk = changed.slice(i, i + CHUNK_SIZE);
+            const values = [];
+            const rowsSql = chunk.map((o, idx) => {
+                const off = idx * 6;
+                values.push(
+                    o.order_no,
+                    o.avg_order_id || '',
+                    o.invoice_no || '',
+                    o.order_type || '',
+                    o.avg_payment_status || '',
+                    o.avg_status || ''
+                );
+                return `($${off + 1}, $${off + 2}, $${off + 3}, $${off + 4}, $${off + 5}, $${off + 6})`;
+            });
+
+            await pool.query(`
+                UPDATE orders_master AS om
+                SET avg_order_id = COALESCE(NULLIF(v.avg_order_id, ''), om.avg_order_id),
+                    invoice_no = COALESCE(NULLIF(v.invoice_no, ''), om.invoice_no),
+                    order_type = COALESCE(NULLIF(v.order_type, ''), om.order_type),
+                    avg_payment_status = COALESCE(NULLIF(v.avg_payment_status, ''), om.avg_payment_status),
+                    avg_status = COALESCE(NULLIF(v.avg_status, ''), om.avg_status)
+                FROM (VALUES ${rowsSql.join(', ')}) AS v(order_no, avg_order_id, invoice_no, order_type, avg_payment_status, avg_status)
+                WHERE om.order_no = v.order_no
+            `, values);
+        }
+    }
+
+    /**
+     * 📦 Fetches Invoice (items/qty) & Label (mobile/pincode/address) in fast batches for given orders.
+     */
+    async enrichOrdersBatch(orderRows, onProgress = null, { startPct = 82, endPct = 98 } = {}) {
+        const targets = (orderRows || []).filter(r => r.order_no && r.avg_order_id);
+        if (targets.length === 0) return { enrichedCount: 0 };
+
+        const BATCH_SIZE = 25;
+        let enrichedCount = 0;
+
+        for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+            const batch = targets.slice(i, i + BATCH_SIZE);
+            const avgIds = batch.map(b => b.avg_order_id);
+            const idsParam = avgIds.join(',');
+
+            const [billsHtml, labelsHtml] = await Promise.all([
+                this.fetchWithAuth(`/AVGControl/orders/print-bills?ids=${idsParam}`).catch(err => {
+                    console.warn('⚠️ print-bills batch error:', err.message);
+                    return '';
+                }),
+                this.fetchWithAuth(`/AVGControl/orders/print-labels?ids=${idsParam}`).catch(err => {
+                    console.warn('⚠️ print-labels batch error:', err.message);
+                    return '';
+                })
+            ]);
+
+            if (!billsHtml && !labelsHtml) {
+                continue;
+            }
+
+            const billsMap = parsePrintBillsHtml(billsHtml);
+            const { byOrderNo: labelsByOrd, byAvgId: labelsByAvgId } = parsePrintLabelsHtml(labelsHtml);
+
+            const values = [];
+            const valueRows = [];
+
+            batch.forEach((row) => {
+                const ordNo = row.order_no.toUpperCase().trim();
+                const bill = billsMap.get(ordNo) || {};
+                const lbl = labelsByOrd.get(ordNo) || labelsByAvgId.get(String(row.avg_order_id)) || {};
+
+                const mobile = (lbl.mobile || bill.phone || '').trim();
+                const pincode = (lbl.pincode || bill.pincode || '').trim();
+                const address = (lbl.address || bill.address || '').trim();
+                const city = (lbl.city || '').trim();
+                const state = (lbl.state || bill.state || '').trim();
+                const invoiceNo = (bill.invoice_no || '').trim();
+                const itemsJson = JSON.stringify(bill.items || []);
+
+                const off = valueRows.length * 8;
+                values.push(ordNo, invoiceNo, mobile, pincode, address, city, state, itemsJson);
+                valueRows.push(`($${off + 1}, $${off + 2}, $${off + 3}, $${off + 4}, $${off + 5}, $${off + 6}, $${off + 7}, $${off + 8}::jsonb)`);
+            });
+
+            if (valueRows.length > 0) {
+                await pool.query(`
+                    UPDATE orders_master AS om
+                    SET invoice_no = COALESCE(NULLIF(v.invoice_no, ''), om.invoice_no),
+                        mobile = COALESCE(NULLIF(v.mobile, ''), om.mobile),
+                        pincode = COALESCE(NULLIF(v.pincode, ''), om.pincode),
+                        address = COALESCE(NULLIF(v.address, ''), om.address),
+                        city = COALESCE(NULLIF(v.city, ''), om.city),
+                        state = COALESCE(NULLIF(v.state, ''), om.state),
+                        items_json = CASE
+                            WHEN jsonb_array_length(v.items_json) > 0 THEN v.items_json
+                            ELSE COALESCE(om.items_json, '[]'::jsonb)
+                        END,
+                        details_synced_at = NOW()
+                    FROM (VALUES ${valueRows.join(', ')}) AS v(order_no, invoice_no, mobile, pincode, address, city, state, items_json)
+                    WHERE om.order_no = v.order_no
+                `, values);
+                enrichedCount += valueRows.length;
+            }
+
+            if (onProgress) {
+                const ratio = Math.min(1, enrichedCount / targets.length);
+                const percent = Math.round(startPct + ratio * (endPct - startPct));
+                onProgress({
+                    step: 'enriching',
+                    message: `Fetched items, mobile & pincode for ${enrichedCount}/${targets.length} orders...`,
+                    percent
+                });
+            }
+        }
+
+        return { enrichedCount };
+    }
+
+    /**
+     * 🔎 Ensures all given order numbers have avg_order_id populated in DB.
+     */
+    async resolveAvgOrderIds(orderNos = []) {
+        await db.ensureOrdersV2Schema();
+        const cleanNos = [...new Set(orderNos.map(n => String(n || '').toUpperCase().trim()).filter(Boolean))];
+        if (cleanNos.length === 0) return new Map();
+
+        const res = await pool.query(
+            'SELECT order_no, avg_order_id FROM orders_master WHERE order_no = ANY($1::varchar[])',
+            [cleanNos]
+        );
+        const map = new Map();
+        let needsFetch = false;
+        for (const r of res.rows) {
+            if (r.avg_order_id) map.set(r.order_no, r.avg_order_id);
+            else needsFetch = true;
+        }
+
+        if (needsFetch) {
+            const html = await this.fetchAllOrdersHtml();
+            const liveOrders = this.parseOrdersFromHtml(html);
+            await this.backfillLiveMetadata(liveOrders);
+            for (const o of liveOrders) {
+                if (o.avg_order_id && cleanNos.includes(o.order_no)) {
+                    map.set(o.order_no, o.avg_order_id);
+                }
+            }
+        }
+        return map;
+    }
+
+    /**
+     * 🏷️ Fetches the exact 100x100mm Avira Global Label Slip HTML for single or multiple orders.
+     */
+    async fetchLabelSlipHtml({ orderIds = [], autoprint = true, backUrl = '/admin/orders/pending' } = {}) {
+        await db.ensureOrdersV2Schema();
+        const numericIds = orderIds.map(id => parseInt(id, 10)).filter(id => !isNaN(id));
+        if (numericIds.length === 0) {
+            throw new Error('No valid order IDs selected for slip print.');
+        }
+
+        const dbRes = await pool.query(
+            'SELECT id, order_no, avg_order_id FROM orders_master WHERE id = ANY($1::int[]) ORDER BY id DESC',
+            [numericIds]
+        );
+        if (dbRes.rows.length === 0) {
+            throw new Error('Selected orders were not found.');
+        }
+
+        const missingNos = dbRes.rows.filter(r => !r.avg_order_id).map(r => r.order_no);
+        const resolvedMap = missingNos.length > 0 ? await this.resolveAvgOrderIds(missingNos) : new Map();
+
+        const avgIds = dbRes.rows
+            .map(r => r.avg_order_id || resolvedMap.get((r.order_no || '').toUpperCase().trim()))
+            .filter(Boolean);
+
+        if (avgIds.length === 0) {
+            throw new Error('Avira Global internal Order ID not found for selected order(s). Please run Sync New Orders first.');
+        }
+
+        const targetPath = avgIds.length === 1
+            ? `/AVGControl/orders/${avgIds[0]}/label${autoprint ? '?autoprint=1' : ''}`
+            : `/AVGControl/orders/print-labels?ids=${avgIds.join(',')}${autoprint ? '&autoprint=1' : ''}`;
+
+        const rawHtml = await this.fetchWithAuth(targetPath);
+        return rewriteLabelSlipHtml(rawHtml, { backUrl, autoprint });
+    }
+
+    /**
+     * 🔄 Backfills missing item/mobile/pincode details for Pending (or All) orders.
+     */
+    async syncMissingOrderDetails({ scope = 'pending', limit = 0, onProgress = null } = {}) {
+        if (this.isSyncing) {
+            const msg = 'Another sync process is already running. Please wait a moment.';
+            if (onProgress) onProgress({ step: 'error', message: msg, error: msg });
+            return { success: false, message: msg };
+        }
+
+        this.isSyncing = true;
+        try {
+            await db.ensureOrdersV2Schema();
+            if (onProgress) {
+                onProgress({ step: 'start', mode: 'details', message: 'Checking orders missing items, mobile or pincode...', percent: 5 });
+            }
+
+            const scopeFilter = scope === 'all' ? '' : `AND COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'RETURNED')`;
+            const missingMetaRes = await pool.query(`
+                SELECT COUNT(*) as cnt FROM orders_master
+                WHERE avg_order_id IS NULL ${scopeFilter}
+            `);
+            if (parseInt(missingMetaRes.rows[0].cnt || '0', 10) > 0) {
+                if (onProgress) {
+                    onProgress({ step: 'metadata', message: 'Syncing Avira Order IDs before fetching slips & bills...', percent: 15 });
+                }
+                const html = await this.fetchAllOrdersHtml(onProgress);
+                const liveOrders = this.parseOrdersFromHtml(html);
+                await this.backfillLiveMetadata(liveOrders);
+            }
+
+            const limitClause = limit > 0 ? `LIMIT ${parseInt(limit, 10)}` : '';
+            const targetRes = await pool.query(`
+                SELECT order_no, avg_order_id
+                FROM orders_master
+                WHERE details_synced_at IS NULL
+                  AND avg_order_id IS NOT NULL
+                  ${scopeFilter}
+                ORDER BY
+                    CASE WHEN order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(order_no FROM 5) AS INTEGER) ELSE id END DESC
+                ${limitClause}
+            `);
+
+            if (targetRes.rows.length === 0) {
+                if (onProgress) {
+                    onProgress({ step: 'done', mode: 'details', message: 'All target orders already have items, mobile & pincode synced!', percent: 100 });
+                }
+                return { success: true, enrichedCount: 0, message: 'All target orders are already enriched.' };
+            }
+
+            const { enrichedCount } = await this.enrichOrdersBatch(targetRes.rows, onProgress, { startPct: 25, endPct: 98 });
+            if (onProgress) {
+                onProgress({
+                    step: 'done',
+                    mode: 'details',
+                    message: `Synced items, mobile & pincode for ${enrichedCount} orders!`,
+                    totalNewAdded: enrichedCount,
+                    percent: 100
+                });
+            }
+            return { success: true, enrichedCount };
+        } catch (err) {
+            console.error('❌ [Sync Order Details Error]:', err.message);
+            if (onProgress) onProgress({ step: 'error', message: err.message, error: err.message, percent: 100 });
+            return { success: false, message: err.message };
+        } finally {
+            this.isSyncing = false;
+        }
+    }
+
+    /**
      * ⚡ OPTION 1: Sync New Orders
-     * Fetches all orders via size=all, detects brand new orders, batch inserts only new ones.
+     * Fetches all orders via size=all, detects brand new orders, batch inserts into Pending Dispatch,
+     * backfills Avira metadata, and enriches item/mobile/pincode details for new & pending orders.
      */
     async syncNewOrders(onProgress = null) {
         if (this.isSyncing) {
@@ -335,6 +608,7 @@ class AviraOrderSyncBot {
         let totalNewAdded = 0;
 
         try {
+            await db.ensureOrdersV2Schema();
             if (onProgress) {
                 onProgress({ step: 'start', mode: 'new', message: 'Connecting to https://aviraglobal.in/AVGControl/orders?status=ALL&size=all...', percent: 10 });
             }
@@ -342,13 +616,16 @@ class AviraOrderSyncBot {
             // Fetch all orders using size=all in 1 lightning-fast request
             const html = await this.fetchAllOrdersHtml(onProgress);
             if (onProgress) {
-                onProgress({ step: 'parsing', message: 'Received live catalog. Parsing orders...', percent: 40 });
+                onProgress({ step: 'parsing', message: 'Received live catalog. Parsing orders...', percent: 35 });
             }
 
             const liveOrders = this.parseOrdersFromHtml(html);
             if (onProgress) {
-                onProgress({ step: 'checking', message: `Parsed ${liveOrders.length} orders from Avira. Checking for new records...`, percent: 60 });
+                onProgress({ step: 'checking', message: `Parsed ${liveOrders.length} orders from Avira. Checking for new records...`, percent: 50 });
             }
+
+            // Backfill avg_order_id / invoice_no / order_type / avg_status for existing rows missing metadata
+            await this.backfillLiveMetadata(liveOrders);
 
             // Get existing order_no set from database
             const existingRes = await pool.query('SELECT order_no FROM orders_master WHERE order_no IS NOT NULL');
@@ -359,45 +636,72 @@ class AviraOrderSyncBot {
 
             if (newOrdersToInsert.length > 0) {
                 if (onProgress) {
-                    onProgress({ step: 'inserting', message: `Found ${newOrdersToInsert.length} new orders! Saving into database...`, percent: 80 });
+                    onProgress({ step: 'inserting', message: `Found ${newOrdersToInsert.length} new orders! Saving into Pending Dispatch...`, percent: 60 });
                 }
 
-                // Load tracking vault lookup map
                 const trackingMap = await this.getTrackingVaultMap();
-
-                // Batch insert new orders in chunks of 50
                 const CHUNK_SIZE = 50;
                 for (let i = 0; i < newOrdersToInsert.length; i += CHUNK_SIZE) {
                     const chunk = newOrdersToInsert.slice(i, i + CHUNK_SIZE);
-                    const values = [];
-                    const valueStrings = chunk.map((order, idx) => {
-                        const offset = idx * 7;
-                        const preservedTracking = trackingMap.get((order.order_no || '').toUpperCase().trim()) || '';
-                        values.push(order.order_no, order.order_date, order.member_id, order.name, order.pv, order.amount, preservedTracking);
-                        return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7})`;
-                    });
-
-                    // 1. Insert into orders_master with preserved tracking
-                    await pool.query(`
-                        INSERT INTO orders_master (order_no, order_date, member_id, name, pv, amount, tracking_no)
-                        VALUES ${valueStrings.join(', ')}
-                        ON CONFLICT (order_no) DO UPDATE
-                        SET tracking_no = CASE WHEN EXCLUDED.tracking_no != '' THEN EXCLUDED.tracking_no ELSE orders_master.tracking_no END
-                    `, values);
-
-                    // 2. Directly mirror into main_database (bypassing Confirm Member)
-                    await pool.query(`
-                        INSERT INTO main_database (order_no, order_date, member_id, name, pv, amount, tracking, delivery_status)
-                        VALUES ${chunk.map((_, idx) => {
-                            const offset = idx * 7;
-                            return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, 'Pending')`;
-                        }).join(', ')}
-                        ON CONFLICT (order_no) DO UPDATE
-                        SET tracking = CASE WHEN EXCLUDED.tracking != '' THEN EXCLUDED.tracking ELSE main_database.tracking END
-                    `, values);
-
+                    await this.upsertOrdersChunk(chunk, trackingMap);
                     totalNewAdded += chunk.length;
                 }
+
+                // Refresh Customer directory if any new order belongs to a member not yet in customers table
+                const newMembers = [...new Set(newOrdersToInsert.map(o => (o.member_id || '').toUpperCase().trim()).filter(Boolean))];
+                if (newMembers.length > 0) {
+                    const foundCustRes = await pool.query(
+                        'SELECT UPPER(member_id) as m FROM customers WHERE UPPER(member_id) = ANY($1::varchar[])',
+                        [newMembers]
+                    );
+                    const foundSet = new Set(foundCustRes.rows.map(r => r.m));
+                    if (newMembers.some(m => !foundSet.has(m))) {
+                        try {
+                            const customerSyncBot = require('./customer_sync');
+                            if (!customerSyncBot.isSyncing) {
+                                if (onProgress) {
+                                    onProgress({ step: 'customers', message: 'Syncing customer mobile numbers for new members...', percent: 68 });
+                                }
+                                await customerSyncBot.syncMembers();
+                            }
+                        } catch (custErr) {
+                            console.warn('⚠️ Customer sync during new orders notice:', custErr.message);
+                        }
+                    }
+                }
+            }
+
+            // Always enrich 100% of newly inserted orders first + up to 50 older Pending orders missing details
+            const newlyInsertedTargets = newOrdersToInsert
+                .filter(o => o.order_no && o.avg_order_id)
+                .map(o => ({ order_no: o.order_no, avg_order_id: o.avg_order_id }));
+
+            const pendingBacklogRes = await pool.query(`
+                SELECT order_no, avg_order_id
+                FROM orders_master
+                WHERE details_synced_at IS NULL
+                  AND avg_order_id IS NOT NULL
+                  AND COALESCE(dispatch_status, 'PENDING') = 'PENDING'
+                ORDER BY
+                    CASE WHEN order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(order_no FROM 5) AS INTEGER) ELSE id END DESC
+                LIMIT 50
+            `);
+
+            const seenOrderNos = new Set();
+            const toEnrich = [];
+            for (const row of [...newlyInsertedTargets, ...pendingBacklogRes.rows]) {
+                const key = (row.order_no || '').toUpperCase().trim();
+                if (key && row.avg_order_id && !seenOrderNos.has(key)) {
+                    seenOrderNos.add(key);
+                    toEnrich.push({ order_no: key, avg_order_id: row.avg_order_id });
+                }
+            }
+
+            if (toEnrich.length > 0) {
+                if (onProgress) {
+                    onProgress({ step: 'enriching', message: `Fetching Pincode, Mobile, Items & Qty for ${toEnrich.length} orders...`, percent: 76 });
+                }
+                await this.enrichOrdersBatch(toEnrich, onProgress, { startPct: 78, endPct: 98 });
             }
 
             const totalInDbRes = await pool.query('SELECT count(*) FROM orders_master');
@@ -408,7 +712,7 @@ class AviraOrderSyncBot {
                 success: true,
                 mode: 'new',
                 message: totalNewAdded > 0 
-                    ? `Sync Complete! Added ${totalNewAdded} new orders. Total in DB: ${totalInDb}.`
+                    ? `Sync Complete! Added ${totalNewAdded} new orders to Pending Dispatch. Total in DB: ${totalInDb}.`
                     : `System is already up to date! All ${totalInDb} orders are in sync.`,
                 newOrdersAdded: totalNewAdded,
                 totalOrdersInDb: totalInDb,
@@ -428,7 +732,7 @@ class AviraOrderSyncBot {
                     step: 'done',
                     mode: 'new',
                     message: totalNewAdded > 0 
-                        ? `Sync complete! Successfully added ${totalNewAdded} new orders. Total records: ${totalInDb}.`
+                        ? `Sync complete! Added ${totalNewAdded} new orders to Pending Dispatch. Total: ${totalInDb}.`
                         : `System is completely up to date! All ${totalInDb} orders are in sync.`,
                     totalNewAdded,
                     newOrdersAdded: totalNewAdded,
@@ -475,6 +779,7 @@ class AviraOrderSyncBot {
         let totalNewAdded = 0;
 
         try {
+            await db.ensureOrdersV2Schema();
             if (onProgress) {
                 onProgress({ step: 'start', mode: 'wipe_all', message: 'Initiating Full Wipe & Fresh Sync from size=all...', percent: 5 });
             }
@@ -511,32 +816,7 @@ class AviraOrderSyncBot {
             const CHUNK_SIZE = 100;
             for (let i = 0; i < allOrders.length; i += CHUNK_SIZE) {
                 const chunk = allOrders.slice(i, i + CHUNK_SIZE);
-                const values = [];
-                const valueStrings = chunk.map((order, idx) => {
-                    const offset = idx * 7;
-                    const preservedTracking = trackingMap.get((order.order_no || '').toUpperCase().trim()) || '';
-                    values.push(order.order_no, order.order_date, order.member_id, order.name, order.pv, order.amount, preservedTracking);
-                    return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7})`;
-                });
-
-                // 1. Insert into orders_master with preserved tracking
-                await pool.query(`
-                    INSERT INTO orders_master (order_no, order_date, member_id, name, pv, amount, tracking_no)
-                    VALUES ${valueStrings.join(', ')}
-                    ON CONFLICT (order_no) DO UPDATE
-                    SET tracking_no = CASE WHEN EXCLUDED.tracking_no != '' THEN EXCLUDED.tracking_no ELSE orders_master.tracking_no END
-                `, values);
-
-                // 2. Directly mirror into main_database with preserved tracking
-                await pool.query(`
-                    INSERT INTO main_database (order_no, order_date, member_id, name, pv, amount, tracking, delivery_status)
-                    VALUES ${chunk.map((_, idx) => {
-                        const offset = idx * 7;
-                        return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, 'Pending')`;
-                    }).join(', ')}
-                    ON CONFLICT (order_no) DO UPDATE
-                    SET tracking = CASE WHEN EXCLUDED.tracking != '' THEN EXCLUDED.tracking ELSE main_database.tracking END
-                `, values);
+                await this.upsertOrdersChunk(chunk, trackingMap);
 
                 totalNewAdded += chunk.length;
                 const progressPct = Math.min(96, Math.round(75 + (totalNewAdded / allOrders.length) * 21));

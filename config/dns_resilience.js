@@ -24,19 +24,30 @@ if (!global.__DNS_RESILIENCE_INITIALIZED__) {
         if (typeof options === 'function') {
             callback = options;
             options = {};
+        } else if (typeof options === 'number') {
+            options = { family: options };
         }
+
+        const returnAll = Boolean(options && options.all);
 
         originalLookup(hostname, options, (err, address, family) => {
             if (err && (err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN' || err.code === 'ETIMEDOUT')) {
+                const respondWithAddresses = (list) => {
+                    if (returnAll) {
+                        return callback(null, list.map(addr => ({ address: addr, family: 4 })));
+                    }
+                    return callback(null, list[0], 4);
+                };
+
                 // 1. Try local IPv4 resolve
                 dns.resolve4(hostname, (rErr, addresses) => {
                     if (!rErr && addresses && addresses.length > 0) {
-                        return callback(null, addresses[0], 4);
+                        return respondWithAddresses(addresses);
                     }
                     // 2. Try Google / Cloudflare public DNS resolvers
                     fallbackResolver.resolve4(hostname, (fErr, fAddresses) => {
                         if (!fErr && fAddresses && fAddresses.length > 0) {
-                            return callback(null, fAddresses[0], 4);
+                            return respondWithAddresses(fAddresses);
                         }
                         return callback(err);
                     });
