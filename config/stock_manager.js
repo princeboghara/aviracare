@@ -125,6 +125,7 @@ function parseAviraGlobalProductsHtml(html) {
 
         if (!boldName) continue;
         const isCombo = stockText.toLowerCase().includes('not tracked') || category.toUpperCase() === 'COMBO';
+        const aviraStock = !isCombo ? parseCleanNumber(stockText, null) : null;
 
         // subMeta format: "NONISO-092745 · 100 gm · featured" or "AV-CB-001 · 12in1 · combo · featured"
         const metaParts = subMeta.split(/[\u00b7•]/).map(p => p.trim()).filter(p => p && !['featured', 'combo'].includes(p.toLowerCase()));
@@ -143,7 +144,8 @@ function parseAviraGlobalProductsHtml(html) {
             sellingPrice: dp > 0 ? dp : mrp,
             pv,
             isCombo,
-            comboItems
+            comboItems,
+            aviraStock
         });
     }
 
@@ -168,16 +170,17 @@ function parseAviraGlobalProductsHtml(html) {
             sellingPrice: item.sellingPrice,
             pv: item.pv,
             isCombo: item.isCombo,
-            comboItems: item.comboItems
+            comboItems: item.comboItems,
+            aviraStock: item.aviraStock
         };
     });
 }
 
 /**
- * Syncs ONLY Name, Selling Price, PV, SKU, and Pack Size of Avira Global single products into stock_products.
- * Strictly preserves user-entered opening_qty, current_qty, last_cost_price, low_stock_threshold, and aliases_json.
+ * Syncs Name, Selling Price, PV, SKU, and Pack Size of Avira Global products into stock_products.
+ * Preserves local opening/current stock by default unless importStock=true is passed explicitly.
  */
-async function syncProductsFromAviraGlobal() {
+async function syncProductsFromAviraGlobal({ importStock = false, actor = 'admin' } = {}) {
     await db.ensureStockSchema();
     const html = await orderSyncBot.fetchWithAuth('/AVGControl/products');
     const items = parseAviraGlobalProductsHtml(html);
@@ -188,6 +191,7 @@ async function syncProductsFromAviraGlobal() {
 
     let addedCount = 0;
     let updatedCount = 0;
+    const stockImportEntries = [];
 
     const client = await pool.connect();
     try {
@@ -209,11 +213,20 @@ async function syncProductsFromAviraGlobal() {
                     END,
                     synced_at = NOW(),
                     updated_at = NOW()
-                RETURNING (xmax = 0) AS inserted
+                RETURNING id, (xmax = 0) AS inserted
             `, [item.avgSku, item.name, item.category, item.packSize, item.sellingPrice, item.pv, Boolean(item.isCombo), JSON.stringify(item.comboItems || [])]);
 
-            if (res.rows[0]?.inserted) addedCount++;
+            const row = res.rows[0];
+            if (row?.inserted) addedCount++;
             else updatedCount++;
+
+            if (importStock && row?.id && !item.isCombo && item.aviraStock !== null) {
+                stockImportEntries.push({
+                    id: row.id,
+                    qty: item.aviraStock,
+                    note: 'Imported from Avira Global (/AVGControl/products)'
+                });
+            }
         }
         await client.query('COMMIT');
     } catch (err) {
@@ -223,12 +236,21 @@ async function syncProductsFromAviraGlobal() {
         client.release();
     }
 
+    let stockUpdatedCount = 0;
+    if (importStock && stockImportEntries.length > 0) {
+        const stockRes = await saveBulkOpeningStock(stockImportEntries, actor);
+        stockUpdatedCount = stockRes.updatedCount || 0;
+    }
+
     return {
         success: true,
         totalFetched: items.length,
         addedCount,
         updatedCount,
-        msg: `Synced ${items.length} products from Avira Global (${addedCount} new, ${updatedCount} updated; Opening Stock preserved).`
+        stockUpdatedCount,
+        msg: importStock
+            ? `Imported stock for ${stockUpdatedCount} SKUs from Avira Global (${items.length} products synced).`
+            : `Synced ${items.length} products from Avira Global (${addedCount} new, ${updatedCount} updated; Opening Stock preserved).`
     };
 }
 

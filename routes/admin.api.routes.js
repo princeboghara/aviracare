@@ -4613,7 +4613,11 @@ router.get('/stock/overview', async (req, res) => {
 
 router.post('/stock/sync-products', async (req, res) => {
     try {
-        const result = await stockManager.syncProductsFromAviraGlobal();
+        const importStock = Boolean(req.body?.importStock);
+        const result = await stockManager.syncProductsFromAviraGlobal({
+            importStock,
+            actor: req.session?.adminUser || 'admin'
+        });
         const overview = await stockManager.getStockOverview();
         return res.json({ ...result, overview });
     } catch (err) {
