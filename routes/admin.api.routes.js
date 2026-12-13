@@ -324,11 +324,11 @@ async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPat
                 WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') = 'RETURNED' THEN NOW()
                 ELSE redispatched_at
             END,
-            mobile = COALESCE(NULLIF($3::varchar, ''), mobile),
-            pincode = COALESCE(NULLIF($4::varchar, ''), pincode),
-            city = COALESCE(NULLIF($5::varchar, ''), city),
-            state = COALESCE(NULLIF($6::varchar, ''), state),
-            address = COALESCE(NULLIF($7::text, ''), address)
+            mobile = COALESCE(NULLIF(TRIM(mobile), ''), NULLIF($3::varchar, ''), ''),
+            pincode = COALESCE(NULLIF(TRIM(pincode), ''), NULLIF($4::varchar, ''), ''),
+            city = COALESCE(NULLIF(TRIM(city), ''), NULLIF($5::varchar, ''), ''),
+            state = COALESCE(NULLIF(TRIM(state), ''), NULLIF($6::varchar, ''), ''),
+            address = COALESCE(NULLIF(TRIM(address), ''), NULLIF($7::text, ''), '')
         WHERE UPPER(order_no) = $2::varchar
         RETURNING dispatch_status
     `, [cleanTrk, cleanOrd, mobilePatch, pincodePatch, cityPatch, statePatch, addressPatch]);
@@ -881,12 +881,10 @@ router.get('/consignment-details/:id', async (req, res) => {
             return res.status(404).json({ success: false, msg: "Consignment not found" });
         }
 
-        const pRes = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [targetId]);
-
         res.json({
             success: true,
             consignment: cRes.rows[0],
-            parcels: await db.enrichRowsWithPincodes(pRes.rows)
+            parcels: await db.getConsignmentParcelsResolved(targetId, { asc: false })
         });
     } catch (error) {
         console.error("Consignment Details Error:", error);
@@ -1068,9 +1066,9 @@ router.get('/search-orders', async (req, res) => {
         // Check for exact order_no or member_id match (ideal for barcode scanner gun)
         const exactSql = `
             SELECT o.id, o.order_no, o.member_id, o.name, o.order_date, o.pv, o.amount,
-                   COALESCE(NULLIF(TRIM(c.mobile), ''), NULLIF(TRIM(o.mobile), ''), '') as mobile,
+                   COALESCE(NULLIF(TRIM(o.mobile), ''), NULLIF(TRIM(c.mobile), ''), '') as mobile,
                    COALESCE(c.email, '') as email,
-                   COALESCE(o.pincode, '') as pincode,
+                   COALESCE(NULLIF(TRIM(o.pincode), ''), '') as pincode,
                    COALESCE(o.city, '') as city,
                    COALESCE(o.state, '') as state,
                    COALESCE(o.address, '') as address
@@ -1087,9 +1085,9 @@ router.get('/search-orders', async (req, res) => {
         // Search matching orders by name, order_no, or member_id
         const searchSql = `
             SELECT o.id, o.order_no, o.member_id, o.name, o.order_date, o.pv, o.amount,
-                   COALESCE(NULLIF(TRIM(c.mobile), ''), NULLIF(TRIM(o.mobile), ''), '') as mobile,
+                   COALESCE(NULLIF(TRIM(o.mobile), ''), NULLIF(TRIM(c.mobile), ''), '') as mobile,
                    COALESCE(c.email, '') as email,
-                   COALESCE(o.pincode, '') as pincode,
+                   COALESCE(NULLIF(TRIM(o.pincode), ''), '') as pincode,
                    COALESCE(o.city, '') as city,
                    COALESCE(o.state, '') as state,
                    COALESCE(o.address, '') as address
@@ -1198,22 +1196,39 @@ async function saveParcelEntryToConsignment(item, explicitConsignmentId = null, 
     const length = String(item.length || '').trim();
     const breadth = String(item.breadth || '').trim();
     const height = String(item.height || '').trim();
-    const name = decodeBasicHtmlEntities(item.name || '').toUpperCase();
-    const mobile = String(item.mobile || '').replace(/[^0-9]/g, '').slice(-10) || String(item.mobile || '').trim();
-    const pincode = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
-
-    const pinMap = preloadedPinMap || (pincode ? await db.getPincodeDetailsMap([pincode]) : new Map());
-    const pinInfo = pinMap.get(pincode) || {};
-
-    const city = (pinInfo.city || decodeBasicHtmlEntities(item.city || '')).toUpperCase();
-    const state = (pinInfo.state || decodeBasicHtmlEntities(item.state || '')).toUpperCase();
-    const address = (pinInfo.address || decodeBasicHtmlEntities(item.address || '')).toUpperCase();
-
     const order_no = String(item.order_no || '').trim().toUpperCase();
     const member_id = String(item.member_id || '').trim().toUpperCase();
     const order_date = String(item.order_date || '').trim();
     const pv = item.pv !== undefined && item.pv !== null ? String(item.pv).trim() : '';
     const amount = item.amount !== undefined && item.amount !== null ? String(item.amount).trim() : '';
+
+    // Always prefer Order Slip mobile & pincode from orders_master when this parcel is linked to an order
+    let slipRow = null;
+    if (order_no) {
+        const slipRes = await db.query(
+            `SELECT NULLIF(TRIM(mobile), '') AS mobile, NULLIF(TRIM(pincode), '') AS pincode, city, state, address
+             FROM orders_master
+             WHERE UPPER(TRIM(order_no)) = $1
+             LIMIT 1`,
+            [order_no]
+        );
+        slipRow = slipRes.rows[0] || null;
+    }
+
+    const name = decodeBasicHtmlEntities(item.name || '').toUpperCase();
+    const rawMobile = slipRow?.mobile || item.mobile || '';
+    const mobile = String(rawMobile).replace(/[^0-9]/g, '').slice(-10) || String(rawMobile).trim();
+    const rawPin = slipRow?.pincode || item.pincode || '';
+    const pincode = String(rawPin).replace(/[^0-9]/g, '').trim() || String(rawPin).trim();
+
+    const pinMap = (preloadedPinMap && (!pincode || preloadedPinMap.has(pincode)))
+        ? preloadedPinMap
+        : (pincode ? await db.getPincodeDetailsMap([pincode]) : new Map());
+    const pinInfo = pinMap.get(pincode) || {};
+
+    const city = (pinInfo.city || decodeBasicHtmlEntities(item.city || slipRow?.city || '')).toUpperCase();
+    const state = (pinInfo.state || decodeBasicHtmlEntities(item.state || slipRow?.state || '')).toUpperCase();
+    const address = (pinInfo.address || decodeBasicHtmlEntities(item.address || slipRow?.address || '')).toUpperCase();
 
     const contactPatch = { mobile, pincode, city, state, address };
     let savedParcel = { tracking, name, member_id, order_no };
@@ -1276,11 +1291,10 @@ router.post('/save-manual', async (req, res) => {
         const savedParcel = await saveParcelEntryToConsignment(item, consignmentId);
 
         if (consignmentId) {
-            const allParcels = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [consignmentId]);
             return res.json({
                 success: true,
                 parcel: savedParcel,
-                parcels: await db.enrichRowsWithPincodes(allParcels.rows),
+                parcels: await db.getConsignmentParcelsResolved(consignmentId, { asc: false }),
                 msg: "Parcel added directly to master database successfully"
             });
         }
@@ -1347,13 +1361,12 @@ router.post('/save-consignment-batch', async (req, res) => {
             if (ordNo) existingOrderNos.add(ordNo);
         }
 
-        const allParcels = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [consignmentId]);
         res.json({
             success: true,
             savedCount: savedParcels.length,
             skippedOrders,
             savedParcels,
-            parcels: await db.enrichRowsWithPincodes(allParcels.rows),
+            parcels: await db.getConsignmentParcelsResolved(consignmentId, { asc: false }),
             msg: `Saved ${savedParcels.length} parcel(s) to consignment ${cRes.rows[0].consignment_no}.`
         });
     } catch (error) {
@@ -1488,16 +1501,7 @@ router.get('/export-consignment-excel/:id', async (req, res) => {
             return res.status(404).send("Consignment not found");
         }
         const consignment = cRes.rows[0];
-
-        const querySql = `
-            SELECT p.*, COALESCE(NULLIF(p.mobile, ''), c.mobile, '') as resolved_mobile
-            FROM consignment_parcels p
-            LEFT JOIN customers c ON UPPER(p.member_id) = UPPER(c.member_id)
-            WHERE p.consignment_id = $1 
-            ORDER BY p.id ASC
-        `;
-        const result = await db.query(querySql, [consignmentId]);
-        const dbEntries = result.rows;
+        const dbEntries = await db.getConsignmentParcelsResolved(consignmentId, { asc: true });
 
         const workbook = new ExcelJS.Workbook();
         const sheet = workbook.addWorksheet('ArticleDetails');
@@ -1558,9 +1562,7 @@ router.get('/export-consignment-excel/:id', async (req, res) => {
         const exportPinMap = await db.getPincodeDetailsMap(dbEntries.map(e => e.pincode));
 
         dbEntries.forEach((item, index) => {
-            const mobileNum = (item.resolved_mobile && item.resolved_mobile.trim() !== '')
-                ? item.resolved_mobile.trim()
-                : (item.mobile ? item.mobile.trim() : '');
+            const mobileNum = item.mobile ? String(item.mobile).trim() : '';
 
             const cleanPin = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
             const pinInfo = exportPinMap.get(cleanPin) || {};

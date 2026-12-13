@@ -295,11 +295,11 @@ async function getOrdersMasterWithTracking() {
                         ELSE 'PENDING'
                     END
                 ) as dispatch_status,
-                COALESCE(NULLIF(TRIM(cust.mobile), ''), NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(cp.mobile), ''), '') as mobile,
-                COALESCE(NULLIF(om.pincode, ''), NULLIF(cp.pincode, ''), NULLIF(mb.pincode, ''), '') as pincode,
-                COALESCE(NULLIF(om.city, ''), NULLIF(cp.city, ''), '') as city,
-                COALESCE(NULLIF(om.state, ''), NULLIF(cp.state, ''), '') as state,
-                COALESCE(NULLIF(om.address, ''), NULLIF(cp.address, ''), '') as address,
+                COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(cp.mobile), ''), NULLIF(TRIM(cust.mobile), ''), '') as mobile,
+                COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(cp.pincode), ''), NULLIF(TRIM(mb.pincode), ''), '') as pincode,
+                COALESCE(NULLIF(TRIM(om.city), ''), NULLIF(TRIM(cp.city), ''), '') as city,
+                COALESCE(NULLIF(TRIM(om.state), ''), NULLIF(TRIM(cp.state), ''), '') as state,
+                COALESCE(NULLIF(TRIM(om.address), ''), NULLIF(TRIM(cp.address), ''), '') as address,
                 COALESCE(c.consignment_no, '') as consignment_no,
                 COALESCE(c.title, '') as consignment_title,
                 COALESCE(c.dispatch_date, '') as dispatch_date,
@@ -444,6 +444,34 @@ async function enrichRowsWithPincodes(rows) {
             state: pinInfo.state || r.state || ''
         };
     });
+}
+
+/**
+ * Fetches consignment parcels with Order Slip (orders_master) mobile & pincode prioritized
+ * over parcel/member fallbacks, and resolves Address Line 1, City & State from `pincodes`.
+ */
+async function getConsignmentParcelsResolved(consignmentId, { asc = false } = {}) {
+    await ensureOrdersV2Schema();
+    const orderDir = asc ? 'ASC' : 'DESC';
+    const res = await queryWithRetry(`
+        SELECT p.*,
+               COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(p.mobile), ''), NULLIF(TRIM(c.mobile), ''), '') AS mobile,
+               COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(p.pincode), ''), '') AS pincode
+        FROM consignment_parcels p
+        LEFT JOIN orders_master om ON (
+            p.order_no IS NOT NULL
+            AND TRIM(p.order_no) != ''
+            AND UPPER(TRIM(om.order_no)) = UPPER(TRIM(p.order_no))
+        )
+        LEFT JOIN customers c ON (
+            p.member_id IS NOT NULL
+            AND TRIM(p.member_id) != ''
+            AND UPPER(TRIM(c.member_id)) = UPPER(TRIM(p.member_id))
+        )
+        WHERE p.consignment_id = $1
+        ORDER BY p.id ${orderDir}
+    `, [consignmentId]);
+    return await enrichRowsWithPincodes(res.rows);
 }
 
 let weeklyReportSchemaPromise = null;
@@ -721,5 +749,6 @@ module.exports = {
     getOrdersMasterWithTracking,
     getPincodeDetailsMap,
     enrichRowsWithPincodes,
+    getConsignmentParcelsResolved,
     getDbInfo
 };

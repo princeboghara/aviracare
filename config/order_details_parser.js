@@ -210,7 +210,10 @@ function parsePrintLabelsHtml(html) {
         const mobile =
             extractInputValue(block, 'ContactMobile') ||
             decodeHtmlEntities(block.match(/data-to="mob"[^>]*>\s*Mob:\s*([^<]+)/i)?.[1] || '');
-        const pincode = extractInputValue(block, 'Pincode');
+        const placeText = decodeHtmlEntities(block.match(/data-to="place"[^>]*>([^<]*)/i)?.[1] || '');
+        const pincode =
+            extractInputValue(block, 'Pincode') ||
+            (placeText.match(/-\s*([0-9]{6})\b/)?.[1] || '');
         const address = extractInputValue(block, 'AddressLine');
         const city = extractInputValue(block, 'CityName');
         const state = extractInputValue(block, 'StateName');

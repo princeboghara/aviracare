@@ -208,8 +208,7 @@ router.get('/consignment', checkAdmin, async (req, res) => {
             const cRes = await db.query('SELECT * FROM consignments WHERE id = $1', [consignmentId]);
             if (cRes.rows.length > 0) {
                 activeConsignment = cRes.rows[0];
-                const pRes = await db.query('SELECT * FROM consignment_parcels WHERE consignment_id = $1 ORDER BY id DESC', [consignmentId]);
-                activeParcels = await db.enrichRowsWithPincodes(pRes.rows);
+                activeParcels = await db.getConsignmentParcelsResolved(consignmentId, { asc: false });
             }
         }
 

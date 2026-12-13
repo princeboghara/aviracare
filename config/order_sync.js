@@ -539,7 +539,7 @@ class AviraOrderSyncBot {
                 onProgress({ step: 'start', mode: 'details', message: 'Checking orders missing items, mobile or pincode...', percent: 5 });
             }
 
-            const scopeFilter = scope === 'all' ? '' : `AND COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'RETURNED')`;
+            const scopeFilter = scope === 'all' ? '' : `AND COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`;
             const missingMetaRes = await pool.query(`
                 SELECT COUNT(*) as cnt FROM orders_master
                 WHERE avg_order_id IS NULL ${scopeFilter}
@@ -554,12 +554,14 @@ class AviraOrderSyncBot {
             }
 
             const limitClause = limit > 0 ? `LIMIT ${parseInt(limit, 10)}` : '';
+            const detailsCondition = scope === 'all'
+                ? `(details_synced_at IS NULL OR COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED'))`
+                : `COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`;
             const targetRes = await pool.query(`
                 SELECT order_no, avg_order_id
                 FROM orders_master
-                WHERE details_synced_at IS NULL
-                  AND avg_order_id IS NOT NULL
-                  ${scopeFilter}
+                WHERE avg_order_id IS NOT NULL
+                  AND ${detailsCondition}
                 ORDER BY
                     CASE WHEN order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(order_no FROM 5) AS INTEGER) ELSE id END DESC
                 ${limitClause}
@@ -679,10 +681,13 @@ class AviraOrderSyncBot {
             const pendingBacklogRes = await pool.query(`
                 SELECT order_no, avg_order_id
                 FROM orders_master
-                WHERE details_synced_at IS NULL
-                  AND avg_order_id IS NOT NULL
-                  AND COALESCE(dispatch_status, 'PENDING') = 'PENDING'
+                WHERE avg_order_id IS NOT NULL
+                  AND (
+                      COALESCE(dispatch_status, 'PENDING') = 'PENDING'
+                      OR details_synced_at IS NULL
+                  )
                 ORDER BY
+                    CASE WHEN COALESCE(dispatch_status, 'PENDING') = 'PENDING' THEN 0 ELSE 1 END ASC,
                     CASE WHEN order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(order_no FROM 5) AS INTEGER) ELSE id END DESC
                 LIMIT 50
             `);
