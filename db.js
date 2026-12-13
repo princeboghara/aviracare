@@ -114,7 +114,82 @@ async function initIndexes() {
                (SELECT NULLIF(TRIM(mb.tracking), '') FROM main_database mb WHERE mb.order_no = om.order_no ORDER BY mb.sr_no DESC LIMIT 1),
                ''
            )) LIKE '%SHOP%';`,
-        `ALTER TABLE orders_master ALTER COLUMN dispatch_status SET DEFAULT 'PENDING';`
+        `ALTER TABLE orders_master ALTER COLUMN dispatch_status SET DEFAULT 'PENDING';`,
+        // Avira Weekly Business & Profit Report cached snapshots
+        `CREATE TABLE IF NOT EXISTS weekly_report_weeks (
+            week_key VARCHAR(40) PRIMARY KEY,
+            week_start DATE,
+            week_end DATE,
+            date_label VARCHAR(60) NOT NULL DEFAULT '',
+            total_business NUMERIC(14,2) NOT NULL DEFAULT 0,
+            total_income NUMERIC(14,2) NOT NULL DEFAULT 0,
+            total_cost NUMERIC(14,2) NOT NULL DEFAULT 0,
+            gst NUMERIC(14,2) NOT NULL DEFAULT 0,
+            shipping_charge NUMERIC(14,2) NOT NULL DEFAULT 0,
+            net_profit NUMERIC(14,2) NOT NULL DEFAULT 0,
+            incomes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );`,
+        `CREATE INDEX IF NOT EXISTS idx_weekly_report_weeks_dates ON weekly_report_weeks (week_start DESC, week_end DESC);`,
+        `CREATE TABLE IF NOT EXISTS executive_analytics_snapshots (
+            cache_key VARCHAR(80) PRIMARY KEY,
+            payload_json JSONB NOT NULL,
+            synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );`,
+        // Version 2.1 Stock & Warehouse Inventory Tables (separate from parcel barcode_stock)
+        `CREATE TABLE IF NOT EXISTS stock_products (
+            id SERIAL PRIMARY KEY,
+            avg_sku VARCHAR(80) UNIQUE NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            category VARCHAR(120) NOT NULL DEFAULT '',
+            pack_size VARCHAR(120) NOT NULL DEFAULT '',
+            selling_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+            pv NUMERIC(12,2) NOT NULL DEFAULT 0,
+            last_cost_price NUMERIC(12,2) DEFAULT NULL,
+            opening_qty NUMERIC(12,2) NOT NULL DEFAULT 0,
+            current_qty NUMERIC(12,2) NOT NULL DEFAULT 0,
+            low_stock_threshold INTEGER NOT NULL DEFAULT 10,
+            aliases_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            is_combo BOOLEAN NOT NULL DEFAULT FALSE,
+            combo_items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );`,
+        `CREATE INDEX IF NOT EXISTS idx_stock_products_name ON stock_products ((UPPER(name)));`,
+        `ALTER TABLE stock_products ADD COLUMN IF NOT EXISTS is_combo BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS combo_items_json JSONB NOT NULL DEFAULT '[]'::jsonb;`,
+        `CREATE TABLE IF NOT EXISTS stock_ledger (
+            id SERIAL PRIMARY KEY,
+            stock_product_id INTEGER NOT NULL REFERENCES stock_products(id) ON DELETE CASCADE,
+            movement_type VARCHAR(40) NOT NULL,
+            qty_delta NUMERIC(12,2) NOT NULL DEFAULT 0,
+            damaged_qty NUMERIC(12,2) NOT NULL DEFAULT 0,
+            balance_after NUMERIC(12,2) NOT NULL DEFAULT 0,
+            unit_cost NUMERIC(12,2) DEFAULT NULL,
+            supplier_name VARCHAR(200) NOT NULL DEFAULT '',
+            bill_no VARCHAR(100) NOT NULL DEFAULT '',
+            order_no VARCHAR(100) NOT NULL DEFAULT '',
+            order_item_label VARCHAR(255) NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            created_by VARCHAR(100) NOT NULL DEFAULT 'admin',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );`,
+        `CREATE INDEX IF NOT EXISTS idx_stock_ledger_product_id ON stock_ledger (stock_product_id, id DESC);`,
+        `CREATE INDEX IF NOT EXISTS idx_stock_ledger_order_no ON stock_ledger (order_no);`,
+        `CREATE TABLE IF NOT EXISTS stock_order_deductions (
+            order_no VARCHAR(100) PRIMARY KEY,
+            deducted_status VARCHAR(40) NOT NULL,
+            return_condition VARCHAR(30) NOT NULL DEFAULT '',
+            items_resolved_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            unmatched_items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );`,
+        `CREATE TABLE IF NOT EXISTS stock_settings (
+            key VARCHAR(80) PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );`
     ];
 
     try {
@@ -371,11 +446,278 @@ async function enrichRowsWithPincodes(rows) {
     });
 }
 
+let weeklyReportSchemaPromise = null;
+
+/**
+ * Ensures weekly_report_weeks table exists with zero repeated DDL overhead on serverless cold starts.
+ */
+function ensureWeeklyReportSchema() {
+    if (!weeklyReportSchemaPromise) {
+        weeklyReportSchemaPromise = (async () => {
+            const existsRes = await queryWithRetry(`
+                SELECT
+                    to_regclass('public.weekly_report_weeks') AS weekly_tbl,
+                    to_regclass('public.executive_analytics_snapshots') AS exec_tbl
+            `);
+            if (existsRes.rows[0]?.weekly_tbl && existsRes.rows[0]?.exec_tbl) return true;
+            await queryWithRetry(`
+                CREATE TABLE IF NOT EXISTS weekly_report_weeks (
+                    week_key VARCHAR(40) PRIMARY KEY,
+                    week_start DATE,
+                    week_end DATE,
+                    date_label VARCHAR(60) NOT NULL DEFAULT '',
+                    total_business NUMERIC(14,2) NOT NULL DEFAULT 0,
+                    total_income NUMERIC(14,2) NOT NULL DEFAULT 0,
+                    total_cost NUMERIC(14,2) NOT NULL DEFAULT 0,
+                    gst NUMERIC(14,2) NOT NULL DEFAULT 0,
+                    shipping_charge NUMERIC(14,2) NOT NULL DEFAULT 0,
+                    net_profit NUMERIC(14,2) NOT NULL DEFAULT 0,
+                    incomes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await queryWithRetry(`CREATE INDEX IF NOT EXISTS idx_weekly_report_weeks_dates ON weekly_report_weeks (week_start DESC, week_end DESC)`);
+            await queryWithRetry(`
+                CREATE TABLE IF NOT EXISTS executive_analytics_snapshots (
+                    cache_key VARCHAR(80) PRIMARY KEY,
+                    payload_json JSONB NOT NULL,
+                    synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            return true;
+        })().catch((err) => {
+            weeklyReportSchemaPromise = null;
+            throw err;
+        });
+    }
+    return weeklyReportSchemaPromise;
+}
+
+/**
+ * Bulk-upserts parsed Avira Weekly Report weeks into PostgreSQL in a single round-trip query.
+ */
+async function upsertWeeklyReportWeeks(weeks) {
+    if (!Array.isArray(weeks) || weeks.length === 0) return 0;
+    await ensureWeeklyReportSchema();
+
+    const colsPerRow = 11;
+    const values = [];
+    const placeholders = [];
+
+    weeks.forEach((w, idx) => {
+        const offset = idx * colsPerRow;
+        placeholders.push(
+            `($${offset + 1}, $${offset + 2}::date, $${offset + 3}::date, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, $${offset + 10}, $${offset + 11}::jsonb, CURRENT_TIMESTAMP)`
+        );
+        values.push(
+            String(w.weekKey || ''),
+            w.weekStart || null,
+            w.weekEnd || null,
+            String(w.dateLabel || ''),
+            Number(w.totalBusiness || 0),
+            Number(w.totalIncome || 0),
+            Number(w.totalCost || 0),
+            Number(w.gst || 0),
+            Number(w.shippingCharge || 0),
+            Number(w.netProfit || 0),
+            JSON.stringify(Array.isArray(w.incomes) ? w.incomes : [])
+        );
+    });
+
+    await queryWithRetry(`
+        INSERT INTO weekly_report_weeks (
+            week_key, week_start, week_end, date_label,
+            total_business, total_income, total_cost, gst, shipping_charge, net_profit,
+            incomes_json, synced_at
+        )
+        VALUES ${placeholders.join(', ')}
+        ON CONFLICT (week_key) DO UPDATE SET
+            week_start = EXCLUDED.week_start,
+            week_end = EXCLUDED.week_end,
+            date_label = EXCLUDED.date_label,
+            total_business = EXCLUDED.total_business,
+            total_income = EXCLUDED.total_income,
+            total_cost = EXCLUDED.total_cost,
+            gst = EXCLUDED.gst,
+            shipping_charge = EXCLUDED.shipping_charge,
+            net_profit = EXCLUDED.net_profit,
+            incomes_json = EXCLUDED.incomes_json,
+            synced_at = CURRENT_TIMESTAMP
+    `, values);
+
+    return weeks.length;
+}
+
+/**
+ * Retrieves cached Weekly Report weeks from PostgreSQL filtered by optional ISO date bounds.
+ */
+async function getCachedWeeklyReportWeeks(fromIso = '', toIso = '') {
+    await ensureWeeklyReportSchema();
+
+    const conditions = [];
+    const params = [];
+    if (fromIso) {
+        params.push(fromIso);
+        conditions.push(`(week_end >= $${params.length}::date OR week_start >= $${params.length}::date)`);
+    }
+    if (toIso) {
+        params.push(toIso);
+        conditions.push(`(week_start <= $${params.length}::date OR week_end <= $${params.length}::date)`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const limitClause = conditions.length === 0 ? 'LIMIT 13' : '';
+
+    const res = await queryWithRetry(`
+        SELECT week_key, week_start, week_end, date_label,
+               total_business, total_income, total_cost, gst, shipping_charge, net_profit,
+               incomes_json, synced_at
+        FROM weekly_report_weeks
+        ${whereClause}
+        ORDER BY COALESCE(week_start, DATE '1900-01-01') DESC, week_key DESC
+        ${limitClause}
+    `, params);
+
+    return res.rows;
+}
+
+/**
+ * Upserts a cached executive analytics JSON snapshot (Weekly+Monthly+Daily+SharkTank) by cacheKey.
+ */
+async function upsertExecutiveSnapshot(cacheKey, payload) {
+    if (!cacheKey || !payload) return;
+    await ensureWeeklyReportSchema();
+    await queryWithRetry(`
+        INSERT INTO executive_analytics_snapshots (cache_key, payload_json, synced_at)
+        VALUES ($1, $2::jsonb, CURRENT_TIMESTAMP)
+        ON CONFLICT (cache_key) DO UPDATE SET
+            payload_json = EXCLUDED.payload_json,
+            synced_at = CURRENT_TIMESTAMP
+    `, [String(cacheKey).slice(0, 80), JSON.stringify(payload)]);
+}
+
+/**
+ * Retrieves the cached executive analytics snapshot by exact key or falls back to latest synced snapshot.
+ */
+async function getExecutiveSnapshot(cacheKey) {
+    await ensureWeeklyReportSchema();
+    const res = await queryWithRetry(`
+        SELECT cache_key, payload_json, synced_at
+        FROM executive_analytics_snapshots
+        WHERE cache_key = $1
+        LIMIT 1
+    `, [String(cacheKey || 'default').slice(0, 80)]);
+    if (res.rows.length > 0) return res.rows[0];
+
+    const fallbackRes = await queryWithRetry(`
+        SELECT cache_key, payload_json, synced_at
+        FROM executive_analytics_snapshots
+        ORDER BY synced_at DESC
+        LIMIT 1
+    `);
+    return fallbackRes.rows[0] || null;
+}
+
+let stockSchemaPromise = null;
+
+/**
+ * Ensures stock_products, stock_ledger, and stock_order_deductions exist cleanly with zero cold-start overhead.
+ */
+function ensureStockSchema() {
+    if (!stockSchemaPromise) {
+        stockSchemaPromise = (async () => {
+            const existsRes = await queryWithRetry(`
+                SELECT
+                    to_regclass('public.stock_products') AS sp_tbl,
+                    to_regclass('public.stock_ledger') AS sl_tbl,
+                    to_regclass('public.stock_order_deductions') AS sod_tbl,
+                    to_regclass('public.stock_settings') AS ss_tbl,
+                    (SELECT COUNT(*)::int FROM information_schema.columns WHERE table_name = 'stock_products' AND column_name IN ('is_combo', 'combo_items_json')) AS combo_cols
+            `);
+            const row = existsRes.rows[0] || {};
+            if (row.sp_tbl && row.sl_tbl && row.sod_tbl && row.ss_tbl && (row.combo_cols || 0) >= 2) return true;
+
+            await queryWithRetry(`
+                CREATE TABLE IF NOT EXISTS stock_products (
+                    id SERIAL PRIMARY KEY,
+                    avg_sku VARCHAR(80) UNIQUE NOT NULL,
+                    name VARCHAR(255) NOT NULL,
+                    category VARCHAR(120) NOT NULL DEFAULT '',
+                    pack_size VARCHAR(120) NOT NULL DEFAULT '',
+                    selling_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    pv NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    last_cost_price NUMERIC(12,2) DEFAULT NULL,
+                    opening_qty NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    current_qty NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    low_stock_threshold INTEGER NOT NULL DEFAULT 10,
+                    aliases_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    is_combo BOOLEAN NOT NULL DEFAULT FALSE,
+                    combo_items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                    synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await queryWithRetry(`ALTER TABLE stock_products ADD COLUMN IF NOT EXISTS is_combo BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS combo_items_json JSONB NOT NULL DEFAULT '[]'::jsonb`);
+            await queryWithRetry(`CREATE INDEX IF NOT EXISTS idx_stock_products_name ON stock_products ((UPPER(name)))`);
+            await queryWithRetry(`
+                CREATE TABLE IF NOT EXISTS stock_ledger (
+                    id SERIAL PRIMARY KEY,
+                    stock_product_id INTEGER NOT NULL REFERENCES stock_products(id) ON DELETE CASCADE,
+                    movement_type VARCHAR(40) NOT NULL,
+                    qty_delta NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    damaged_qty NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    balance_after NUMERIC(12,2) NOT NULL DEFAULT 0,
+                    unit_cost NUMERIC(12,2) DEFAULT NULL,
+                    supplier_name VARCHAR(200) NOT NULL DEFAULT '',
+                    bill_no VARCHAR(100) NOT NULL DEFAULT '',
+                    order_no VARCHAR(100) NOT NULL DEFAULT '',
+                    order_item_label VARCHAR(255) NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT '',
+                    created_by VARCHAR(100) NOT NULL DEFAULT 'admin',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await queryWithRetry(`CREATE INDEX IF NOT EXISTS idx_stock_ledger_product_id ON stock_ledger (stock_product_id, id DESC)`);
+            await queryWithRetry(`CREATE INDEX IF NOT EXISTS idx_stock_ledger_order_no ON stock_ledger (order_no)`);
+            await queryWithRetry(`
+                CREATE TABLE IF NOT EXISTS stock_order_deductions (
+                    order_no VARCHAR(100) PRIMARY KEY,
+                    deducted_status VARCHAR(40) NOT NULL,
+                    return_condition VARCHAR(30) NOT NULL DEFAULT '',
+                    items_resolved_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    unmatched_items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await queryWithRetry(`
+                CREATE TABLE IF NOT EXISTS stock_settings (
+                    key VARCHAR(80) PRIMARY KEY,
+                    value TEXT NOT NULL DEFAULT '',
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            return true;
+        })().catch((err) => {
+            stockSchemaPromise = null;
+            throw err;
+        });
+    }
+    return stockSchemaPromise;
+}
+
 module.exports = { 
     pool,
     query: queryWithRetry,
     initIndexes,
     ensureOrdersV2Schema,
+    ensureWeeklyReportSchema,
+    ensureStockSchema,
+    upsertWeeklyReportWeeks,
+    getCachedWeeklyReportWeeks,
+    upsertExecutiveSnapshot,
+    getExecutiveSnapshot,
     getOrdersMasterWithTracking,
     getPincodeDetailsMap,
     enrichRowsWithPincodes,

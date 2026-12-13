@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+    <%- include('../partials/head_meta') %>
+    <title>Warehouse Stock &amp; Inventory - AviraCare Admin</title>
+    <style>
+        body {
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+
+        .stk-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.04);
+        }
+
+        .kpi-article {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            padding: 1rem 1.125rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
+            container-type: inline-size;
+        }
+        @media (hover: hover) and (pointer: fine) {
+            .kpi-article:hover {
+                border-color: #93c5fd;
+                box-shadow: 0 8px 20px -4px rgba(37, 99, 235, 0.08);
+            }
+        }
+
+        .tabular-nums { font-variant-numeric: tabular-nums; }
+
+        .sr-only-live {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+
+        /* Accessible Controls */
+        .stk-input,
+        .stk-select {
+            min-height: 42px;
+            font-size: 0.85rem;
+            padding: 0.45rem 0.75rem;
+            border-radius: 0.75rem;
+            border: 1.5px solid #cbd5e1;
+            background: #ffffff;
+            color: #0f172a;
+            font-weight: 600;
+        }
+        .stk-input:focus-visible,
+        .stk-select:focus-visible,
+        .stk-btn:focus-visible,
+        .stk-tab-btn:focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        /* Single-Row Scrollable Tablist */
+        .stk-tablist {
+            display: flex;
+            overflow-x: auto;
+            gap: 0.25rem;
+            border-bottom: 1px solid #e2e8f0;
+            background: #ffffff;
+            padding: 0 0.75rem;
+            border-radius: 1rem 1rem 0 0;
+            scrollbar-width: thin;
+        }
+
+        .stk-tab-btn {
+            position: relative;
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.9rem 1rem;
+            font-size: 0.8125rem;
+            font-weight: 700;
+            color: #64748b;
+            background: transparent;
+            border: 0;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: color 0.15s ease, background-color 0.15s ease;
+        }
+        .stk-tab-btn:hover {
+            color: #0f172a;
+            background: #f8fafc;
+        }
+        .stk-tab-btn[aria-selected="true"] {
+            color: #059669;
+        }
+        .stk-tab-btn[aria-selected="true"]::after {
+            content: "";
+            position: absolute;
+            inset: auto 0 0;
+            border-block-end: 3px solid #059669;
+        }
+
+        /* Responsive Table Region */
+        .stk-table-wrap {
+            overflow: auto;
+            max-inline-size: 100%;
+            max-block-size: min(650px, 76vh);
+            container-type: inline-size;
+            border-radius: 0.875rem;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
+
+        .stk-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 0.78rem;
+        }
+
+        .stk-table thead th {
+            position: sticky;
+            inset-block-start: 0;
+            z-index: 3;
+            background: #0f172a;
+            color: #f8fafc;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            font-size: 0.66rem;
+            padding: 0.65rem 0.6rem;
+            border-bottom: 1px solid #334155;
+            white-space: nowrap;
+            text-align: left;
+        }
+        .stk-table thead th.num-col { text-align: right; }
+
+        .stk-table tbody td,
+        .stk-table tbody th {
+            padding: 0.55rem 0.6rem;
+            border-bottom: 1px solid #e2e8f0;
+            vertical-align: middle;
+            background: #ffffff;
+        }
+        .stk-table tbody tr:hover > td,
+        .stk-table tbody tr:hover > th {
+            background: #eff6ff;
+        }
+
+        .num-cell {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+            font-weight: 700;
+        }
+
+        dialog.stk-dialog {
+            margin: auto;
+            padding: 0;
+            border: 0;
+            border-radius: 1rem;
+            max-width: 520px;
+            width: calc(100% - 2rem);
+            box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.35);
+            background: transparent;
+        }
+        dialog.stk-dialog::backdrop {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(3px);
+        }
+
+        @container (width < 680px) {
+            .stk-table,
+            .stk-table thead,
+            .stk-table tbody,
+            .stk-table tr,
+            .stk-table th,
+            .stk-table td {
+                display: block;
+                width: 100%;
+            }
+            .stk-table thead { display: none; }
+            .stk-table tbody tr {
+                border: 1px solid #cbd5e1;
+                border-radius: 0.75rem;
+                margin: 0.6rem;
+                width: calc(100% - 1.2rem);
+                overflow: hidden;
+            }
+            .stk-table tbody td {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 0.75rem;
+                text-align: right;
+            }
+            .stk-table tbody td::before {
+                content: attr(data-label);
+                font-weight: 800;
+                font-size: 0.68rem;
+                text-transform: uppercase;
+                color: #64748b;
+                text-align: left;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans antialiased text-slate-800 w-full overflow-x-hidden block">
+    <%
+        const ov = (typeof overview !== 'undefined' && overview) ? overview : {};
+        const k = ov.kpis || {};
+        const formatInr = (val) => {
+            const num = Number(val || 0);
+            const fmt = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(num));
+            return num < 0 ? `-₹${fmt}` : `₹${fmt}`;
+        };
+    %>
+
+    <%- include('../partials/admin_navbar') %>
+
+    <div class="w-full lg:pl-64 min-h-screen flex flex-col justify-between box-border min-w-0">
+
+        <!-- Sticky Top Bar -->
+        <header class="bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3 sticky top-0 z-40 w-full">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <button type="button" onclick="toggleSidebar()" class="stk-btn p-1.5 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 transition-all flex items-center justify-center cursor-pointer" title="Toggle Sidebar">
+                    <i class="fa-solid fa-bars text-sm"></i>
+                </button>
+                <div class="h-8 w-8 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center flex-shrink-0">
+                    <i class="fa-solid fa-boxes-stacked text-sm"></i>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="text-sm sm:text-base font-black text-slate-900 truncate">Warehouse Stock Management</h1>
+                    <p class="text-[11px] font-semibold text-slate-500 truncate">Avira Global 51 SKUs (50 Single + 12 Products Combo Kit) • Deducts Loose Single Items</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" onclick="openMovementDialog(null, 'PURCHASE_IN')" class="stk-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-xs transition-all cursor-pointer">
+                    <i class="fa-solid fa-plus text-xs"></i>
+                    <span>Stock In / Adjust</span>
+                </button>
+                <button type="button" id="btnSyncAvgProducts" onclick="syncAviraProducts()" class="stk-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold shadow-xs transition-all cursor-pointer">
+                    <i id="syncProdIcon" class="fa-solid fa-arrows-rotate text-xs"></i>
+                    <span>Sync Avira Products</span>
+                </button>
+                <button type="button" onclick="openResetStockDialog()" class="stk-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold transition-all cursor-pointer">
+                    <i class="fa-solid fa-rotate-left text-xs"></i>
+                    <span>Reset All Stock to 0</span>
+                </button>
+                <a href="/admin/api/stock/export" class="stk-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-all">
+                    <i class="fa-solid fa-file-excel text-xs"></i>
+                    <span>Export Stock Excel</span>
+                </a>
+            </div>
+        </header>
+
+        <main class="flex-grow w-full px-4 sm:px-6 lg:px-8 py-5 space-y-5 box-border">
+            <div id="stockLiveStatus" role="status" aria-live="polite" class="sr-only-live">Stock dashboard ready.</div>
+
+            <!-- Feedback Banner -->
+            <div id="stockNoticeBanner" class="hidden rounded-xl border px-4 py-3 text-xs font-bold flex items-center justify-between gap-3">
+                <span id="stockNoticeText"></span>
+                <button type="button" onclick="document.getElementById('stockNoticeBanner').classList.add('hidden')" class="font-black px-2 cursor-pointer">&times;</button>
+            </div>
+
+            <!-- Top 5 Inventory KPIs -->
+            <section aria-label="Stock Overview KPIs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                    <article class="kpi-article border-l-4 border-l-slate-900">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Active SKUs</p>
+                        <p id="kpiTotalSkus" class="text-2xl font-black text-slate-900 tabular-nums mt-1"><%= k.totalSkus || 0 %></p>
+                        <p id="kpiStockValue" class="text-[11px] font-semibold text-slate-500 mt-1">MRP Value: <%= formatInr(k.totalSellingValue) %></p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-emerald-600">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Physical Units in Godown</p>
+                        <p id="kpiPhysicalUnits" class="text-2xl font-black text-emerald-700 tabular-nums mt-1"><%= k.totalPhysicalUnits || 0 %></p>
+                        <p id="kpiCostValue" class="text-[11px] font-semibold text-slate-500 mt-1">Cost Value: <%= formatInr(k.totalCostValue) %></p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-amber-500">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Pending Reserved Qty</p>
+                        <p id="kpiReservedUnits" class="text-2xl font-black text-amber-700 tabular-nums mt-1"><%= k.totalReservedUnits || 0 %></p>
+                        <p class="text-[11px] font-semibold text-slate-500 mt-1">Locked for Pending + Waiting orders</p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-rose-600">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Low / Zero Stock Alerts</p>
+                        <p id="kpiAlertsCount" class="text-2xl font-black text-rose-700 tabular-nums mt-1"><%= (k.lowStockCount || 0) + (k.outOfStockCount || 0) %></p>
+                        <p id="kpiAlertsSub" class="text-[11px] font-semibold text-slate-500 mt-1"><%= k.lowStockCount || 0 %> low • <%= k.outOfStockCount || 0 %> zero/short</p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-indigo-600">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Return Reviews &amp; Aliases</p>
+                        <p id="kpiPendingReturns" class="text-2xl font-black text-indigo-700 tabular-nums mt-1"><%= k.pendingReturnsCount || 0 %></p>
+                        <p id="kpiUnmatchedSub" class="text-[11px] font-semibold text-slate-500 mt-1">Unmatched order labels: <%= k.unmatchedCount || 0 %></p>
+                    </article>
+                </div>
+            </section>
+
+            <!-- Accessible 5-Tab Workspace -->
+            <div class="bg-white border border-slate-200 rounded-2xl shadow-2xs">
+                <div id="stockTablist" class="stk-tablist" role="tablist" aria-label="Warehouse stock sections">
+                    <button type="button" role="tab" id="tab-live" class="stk-tab-btn" data-tab="live" aria-selected="true" tabindex="0">
+                        <i class="fa-solid fa-warehouse text-emerald-600"></i>
+                        <span>Live Stock Overview</span>
+                    </button>
+                    <button type="button" role="tab" id="tab-opening" class="stk-tab-btn" data-tab="opening" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-pen-to-square text-blue-600"></i>
+                        <span>Set Opening Stock</span>
+                    </button>
+                    <button type="button" role="tab" id="tab-picking" class="stk-tab-btn" data-tab="picking" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-dolly text-amber-600"></i>
+                        <span>Dispatch Picking &amp; Returns</span>
+                        <span id="badgePickingTab" class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800"><%= (ov.pickingList || []).length %></span>
+                    </button>
+                    <button type="button" role="tab" id="tab-ledger" class="stk-tab-btn" data-tab="ledger" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-clock-rotate-left text-indigo-600"></i>
+                        <span>Stock Ledger (+/-)</span>
+                    </button>
+                    <button type="button" role="tab" id="tab-aliases" class="stk-tab-btn" data-tab="aliases" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-tags text-purple-600"></i>
+                        <span>Order Name Mapping</span>
+                        <span id="badgeUnmatchedTab" class="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-800"><%= k.unmatchedCount || 0 %></span>
+                    </button>
+                </div>
+
+                <!-- ==================== TAB 1: LIVE STOCK OVERVIEW ==================== -->
+                <section role="tabpanel" id="panel-live" aria-labelledby="tab-live" tabindex="0">
+                    <div class="p-4 sm:p-5 space-y-4">
+                        <search>
+                            <form onsubmit="event.preventDefault(); renderLiveStockTable();" class="flex flex-wrap items-end gap-3">
+                                <div class="flex-grow min-w-[210px]">
+                                    <label for="liveSearchInput" class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Search SKU or Product Name</label>
+                                    <input id="liveSearchInput" type="search" placeholder="Search shampoo, soap, AV-HC..." class="stk-input w-full" oninput="renderLiveStockTable()">
+                                </div>
+                                <div>
+                                    <label for="liveCategoryFilter" class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Category</label>
+                                    <select id="liveCategoryFilter" class="stk-select" onchange="renderLiveStockTable()">
+                                        <option value="ALL">All Categories</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label for="liveStatusFilter" class="block text-[11px] font-extrabold uppercase text-slate-600 mb-1">Stock Status</label>
+                                    <select id="liveStatusFilter" class="stk-select" onchange="renderLiveStockTable()">
+                                        <option value="ALL">All Items</option>
+                                        <option value="RESERVED">Reserved for Dispatch (&gt;0)</option>
+                                        <option value="LOW_OR_OUT">Low / Zero / Shortage</option>
+                                        <option value="IN_STOCK">Healthy Stock</option>
+                                    </select>
+                                </div>
+                            </form>
+                        </search>
+
+                        <div tabindex="0" role="region" aria-label="Live Stock Table" class="stk-table-wrap">
+                            <table class="stk-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Product &amp; SKU</th>
+                                        <th scope="col">Category</th>
+                                        <th scope="col" class="num-col">Selling Price</th>
+                                        <th scope="col" class="num-col">PV</th>
+                                        <th scope="col" class="num-col">Last Cost</th>
+                                        <th scope="col" class="num-col">Physical Qty</th>
+                                        <th scope="col" class="num-col">Reserved</th>
+                                        <th scope="col" class="num-col">Free Stock</th>
+                                        <th scope="col" class="num-col">30d Sold</th>
+                                        <th scope="col">Status</th>
+                                        <th scope="col" class="text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="liveStockTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 2: SET OPENING STOCK ==================== -->
+                <section role="tabpanel" id="panel-opening" aria-labelledby="tab-opening" hidden>
+                    <div class="p-4 sm:p-5 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
+                            <div class="text-xs font-semibold text-blue-950">
+                                <strong>Manual Opening Stock Setup:</strong> Enter your current physical godown quantity for each product (optional: Cost Rate ₹ &amp; Low Stock alert limit) and click <strong>Save Opening Stock</strong>. Only modified products will be saved.
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input id="openingSearchInput" type="search" placeholder="Filter product..." class="stk-input text-xs" oninput="renderOpeningGrid()">
+                                <button type="button" id="btnSaveOpeningBulk" onclick="submitOpeningStockGrid()" class="stk-btn px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-xs cursor-pointer whitespace-nowrap">
+                                    <i class="fa-solid fa-floppy-disk mr-1"></i> Save Opening Stock
+                                </button>
+                            </div>
+                        </div>
+
+                        <div tabindex="0" role="region" aria-label="Opening Stock Entry Table" class="stk-table-wrap">
+                            <table class="stk-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Product Name &amp; SKU</th>
+                                        <th scope="col" class="num-col">Selling Price</th>
+                                        <th scope="col" class="num-col">PV</th>
+                                        <th scope="col" class="num-col">Current Physical</th>
+                                        <th scope="col">New Opening / Count Qty</th>
+                                        <th scope="col">Low Alert Limit</th>
+                                        <th scope="col">Cost Rate ₹ (Opt.)</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="openingGridTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 3: DISPATCH PICKING & RETURN REVIEWS ==================== -->
+                <section role="tabpanel" id="panel-picking" aria-labelledby="tab-picking" hidden>
+                    <div class="p-4 sm:p-5 space-y-6">
+                        <!-- Pending Dispatch Picking Summary -->
+                        <div class="space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h2 class="text-sm font-black text-slate-900">Today's Pending Dispatch Picking List</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Total units required across all currently Pending &amp; Waiting orders</p>
+                                </div>
+                                <button type="button" onclick="window.print()" class="stk-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-extrabold cursor-pointer">
+                                    <i class="fa-solid fa-print mr-1"></i> Print Picking List
+                                </button>
+                            </div>
+
+                            <div tabindex="0" role="region" aria-label="Dispatch Picking List Table" class="stk-table-wrap">
+                                <table class="stk-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Product Name &amp; SKU</th>
+                                            <th scope="col" class="num-col">Pending Orders</th>
+                                            <th scope="col" class="num-col">Required Qty</th>
+                                            <th scope="col" class="num-col">Physical Stock</th>
+                                            <th scope="col" class="num-col">Balance After Dispatch</th>
+                                            <th scope="col">Readiness</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="pickingListTbody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Pending Returned Order Condition Check -->
+                        <div class="space-y-3">
+                            <div>
+                                <h2 class="text-sm font-black text-slate-900">Returned Orders Pending Inspection</h2>
+                                <p class="text-[11px] font-semibold text-slate-500">Orders moved to Returned with "Decide Later" — mark whether parcel came back usable (+) or damaged (Loss)</p>
+                            </div>
+
+                            <div tabindex="0" role="region" aria-label="Pending Returns Table" class="stk-table-wrap">
+                                <table class="stk-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Order No</th>
+                                            <th scope="col">Customer &amp; Member ID</th>
+                                            <th scope="col">Items Returned</th>
+                                            <th scope="col" class="text-right">Action (Restock / Damage Loss)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="pendingReturnsTbody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 4: MOVEMENT LEDGER ==================== -->
+                <section role="tabpanel" id="panel-ledger" aria-labelledby="tab-ledger" hidden>
+                    <div class="p-4 sm:p-5 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 class="text-sm font-black text-slate-900">Complete Stock Audit Ledger (+/-)</h2>
+                                <p class="text-[11px] font-semibold text-slate-500">Latest 120 stock movements across Opening, Purchases, Dispatches, Reversals &amp; Returns</p>
+                            </div>
+                            <input id="ledgerSearchInput" type="search" placeholder="Search order no, product, supplier..." class="stk-input text-xs min-w-[220px]" oninput="renderLedgerTable()">
+                        </div>
+
+                        <div tabindex="0" role="region" aria-label="Stock Movement Ledger Table" class="stk-table-wrap">
+                            <table class="stk-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Date / Time</th>
+                                        <th scope="col">Product</th>
+                                        <th scope="col">Movement</th>
+                                        <th scope="col" class="num-col">Qty (+/-)</th>
+                                        <th scope="col" class="num-col">Damaged</th>
+                                        <th scope="col" class="num-col">Balance After</th>
+                                        <th scope="col" class="num-col">Cost ₹</th>
+                                        <th scope="col">Ref Order / Bill</th>
+                                        <th scope="col">Supplier / Note</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ledgerTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 5: UNMATCHED LABELS & ALIASES ==================== -->
+                <section role="tabpanel" id="panel-aliases" aria-labelledby="tab-aliases" hidden>
+                    <div class="p-4 sm:p-5 space-y-4">
+                        <div class="bg-purple-50 border border-purple-200 rounded-xl px-4 py-3 text-xs font-semibold text-purple-950">
+                            <strong>Auto-Matching &amp; Legacy Combo Labels:</strong> Single products and split combos (like <code>... Combo: 12 Products Combo</code>) match automatically. Any legacy promo title below can be mapped to a SKU if needed.
+                        </div>
+
+                        <div tabindex="0" role="region" aria-label="Unmatched Order Item Labels" class="stk-table-wrap">
+                            <table class="stk-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Order Invoice Item Label</th>
+                                        <th scope="col" class="num-col">Pending Orders Qty</th>
+                                        <th scope="col" class="num-col">Total Orders Seen</th>
+                                        <th scope="col">Map to Stock Product</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="unmatchedTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <!-- Native <dialog>: Record Purchase / Damage / Manual Stock Movement -->
+    <dialog id="stockMovementDialog" class="stk-dialog" closedby="any" aria-labelledby="movDialogTitle">
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="bg-slate-900 px-5 py-3.5 text-white flex items-center justify-between">
+                <h2 id="movDialogTitle" class="text-xs font-black uppercase tracking-wider">Record Stock Movement</h2>
+                <button type="button" onclick="closeMovementDialog()" class="text-slate-300 hover:text-white text-lg font-bold px-1 cursor-pointer" aria-label="Close">&times;</button>
+            </div>
+
+            <form id="stockMovementForm" class="p-5 space-y-3.5 text-xs">
+                <div>
+                    <label for="movProductId" class="block font-extrabold text-slate-700 uppercase text-[10px] mb-1">Product</label>
+                    <select id="movProductId" required class="stk-select w-full"></select>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label for="movType" class="block font-extrabold text-slate-700 uppercase text-[10px] mb-1">Movement Type</label>
+                        <select id="movType" required class="stk-select w-full" onchange="toggleMovementFields()">
+                            <option value="PURCHASE_IN">Purchase Inward (+)</option>
+                            <option value="MANUAL_OUT">Manual Stock Out (-)</option>
+                            <option value="DAMAGE_EXPIRED">Damaged / Expired (- Loss)</option>
+                            <option value="MANUAL_ADJUST">Audit Correction (+/-)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="movQty" class="block font-extrabold text-slate-700 uppercase text-[10px] mb-1">Quantity</label>
+                        <input id="movQty" type="number" step="0.01" required placeholder="e.g. 50" class="stk-input w-full tabular-nums">
+                    </div>
+                </div>
+
+                <div id="movPurchaseFields" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                        <label for="movCost" class="block font-bold text-slate-600 text-[10px] uppercase mb-1">Cost Rate ₹ (Opt.)</label>
+                        <input id="movCost" type="number" min="0" step="0.01" placeholder="e.g. 65" class="stk-input w-full tabular-nums">
+                    </div>
+                    <div>
+                        <label for="movSupplier" class="block font-bold text-slate-600 text-[10px] uppercase mb-1">Supplier (Opt.)</label>
+                        <input id="movSupplier" type="text" placeholder="Supplier name" class="stk-input w-full">
+                    </div>
+                    <div>
+                        <label for="movBillNo" class="block font-bold text-slate-600 text-[10px] uppercase mb-1">Bill No (Opt.)</label>
+                        <input id="movBillNo" type="text" placeholder="INV-..." class="stk-input w-full">
+                    </div>
+                </div>
+
+                <div>
+                    <label for="movNote" class="block font-extrabold text-slate-700 uppercase text-[10px] mb-1">Note / Reason</label>
+                    <input id="movNote" type="text" placeholder="Optional note..." class="stk-input w-full">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button type="button" onclick="closeMovementDialog()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Cancel</button>
+                    <button type="submit" id="btnSubmitMovement" class="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold shadow-xs cursor-pointer">Save Entry</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+
+    <!-- Native <dialog>: Reset All Stock to 0 Confirmation -->
+    <dialog id="resetStockDialog" class="stk-dialog" closedby="any" aria-labelledby="resetDialogTitle">
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="bg-rose-700 px-5 py-3.5 text-white flex items-center justify-between">
+                <h2 id="resetDialogTitle" class="text-xs font-black uppercase tracking-wider">Reset All Stock Counters to 0</h2>
+                <button type="button" onclick="closeResetStockDialog()" class="text-rose-100 hover:text-white text-lg font-bold px-1 cursor-pointer" aria-label="Close">&times;</button>
+            </div>
+            <div class="p-5 space-y-3 text-xs text-slate-700">
+                <p class="font-bold text-slate-900">This will cleanly reset the warehouse inventory slate to 0:</p>
+                <ul class="list-disc pl-5 space-y-1 font-semibold text-slate-600">
+                    <li>Sets <strong>Physical Qty = 0</strong>, <strong>Opening Qty = 0</strong>, and clears <strong>Last Cost</strong> on all 50 products (keeping Names, Prices &amp; PV intact).</li>
+                    <li>Resets <strong>Pending Reserved</strong>, <strong>Free Stock</strong>, <strong>30d Sold</strong>, and <strong>Stock Ledger</strong> to <strong>0</strong>.</li>
+                    <li>Only orders synced or dispatched after this reset will be counted going forward.</li>
+                </ul>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeResetStockDialog()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Cancel</button>
+                    <button type="button" id="btnConfirmResetAll" onclick="executeStockResetAll()" class="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold shadow-xs cursor-pointer">Yes, Reset All to 0</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
+    <script id="initialStockOverviewData" type="application/json"><%- JSON.stringify(ov).replace(/</g, '\\u003c') %></script>
+
+    <script>
+        let stockData = {};
+        try {
+            stockData = JSON.parse(document.getElementById('initialStockOverviewData').textContent || '{}');
+        } catch (e) {
+            stockData = { kpis: {}, products: [], pickingList: [], pendingReturns: [], recentLedger: [], unmatchedItems: [] };
+        }
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatInr(val) {
+            const num = Number(val || 0);
+            const abs = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(num));
+            return num < 0 ? `-₹${abs}` : `₹${abs}`;
+        }
+
+        function showNotice(msg, isError = false) {
+            const banner = document.getElementById('stockNoticeBanner');
+            const text = document.getElementById('stockNoticeText');
+            banner.className = isError
+                ? 'rounded-xl border border-rose-300 bg-rose-50 text-rose-900 px-4 py-3 text-xs font-bold flex items-center justify-between gap-3'
+                : 'rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-3 text-xs font-bold flex items-center justify-between gap-3';
+            text.textContent = msg;
+            document.getElementById('stockLiveStatus').textContent = msg;
+        }
+
+        /* ==================== ACCESSIBLE TABS ==================== */
+        function selectStockTab(tabName, moveFocus = false) {
+            const tabs = Array.from(document.querySelectorAll('#stockTablist [role="tab"]'));
+            const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+            tabs.forEach(t => {
+                const isSel = t.dataset.tab === tabName;
+                t.setAttribute('aria-selected', isSel ? 'true' : 'false');
+                t.setAttribute('tabindex', isSel ? '0' : '-1');
+                if (isSel && moveFocus) t.focus();
+            });
+            panels.forEach(p => {
+                if (p.id === `panel-${tabName}`) p.removeAttribute('hidden');
+                else p.setAttribute('hidden', '');
+            });
+        }
+
+        (function initTabs() {
+            const tabs = Array.from(document.querySelectorAll('#stockTablist [role="tab"]'));
+            tabs.forEach((tab, idx) => {
+                tab.addEventListener('click', () => selectStockTab(tab.dataset.tab, false));
+                tab.addEventListener('keydown', (e) => {
+                    let next = null;
+                    if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+                    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+                    else if (e.key === 'Home') next = 0;
+                    else if (e.key === 'End') next = tabs.length - 1;
+                    if (next !== null) {
+                        e.preventDefault();
+                        selectStockTab(tabs[next].dataset.tab, true);
+                    }
+                });
+            });
+        })();
+
+        /* ==================== RENDER ALL ==================== */
+        function renderAllStockViews() {
+            const k = stockData.kpis || {};
+            document.getElementById('kpiTotalSkus').textContent = k.totalSkus || 0;
+            document.getElementById('kpiStockValue').textContent = `MRP Value: ${formatInr(k.totalSellingValue)}`;
+            document.getElementById('kpiPhysicalUnits').textContent = k.totalPhysicalUnits || 0;
+            document.getElementById('kpiCostValue').textContent = `Cost Value: ${formatInr(k.totalCostValue)}`;
+            document.getElementById('kpiReservedUnits').textContent = k.totalReservedUnits || 0;
+            document.getElementById('kpiAlertsCount').textContent = (k.lowStockCount || 0) + (k.outOfStockCount || 0);
+            document.getElementById('kpiAlertsSub').textContent = `${k.lowStockCount || 0} low • ${k.outOfStockCount || 0} zero/short`;
+            document.getElementById('kpiPendingReturns').textContent = k.pendingReturnsCount || 0;
+            document.getElementById('kpiUnmatchedSub').textContent = `Unmatched order labels: ${k.unmatchedCount || 0}`;
+
+            document.getElementById('badgePickingTab').textContent = (stockData.pickingList || []).length;
+            document.getElementById('badgeUnmatchedTab').textContent = k.unmatchedCount || 0;
+
+            populateDropdowns();
+            renderLiveStockTable();
+            renderOpeningGrid();
+            renderPickingAndReturns();
+            renderLedgerTable();
+            renderUnmatchedTable();
+        }
+
+        function populateDropdowns() {
+            const prods = stockData.products || [];
+            const catSel = document.getElementById('liveCategoryFilter');
+            const prevCat = catSel.value || 'ALL';
+            const cats = Array.from(new Set(prods.map(p => p.category).filter(Boolean))).sort();
+            catSel.innerHTML = `<option value="ALL">All Categories (${cats.length})</option>` +
+                cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+            catSel.value = cats.includes(prevCat) ? prevCat : 'ALL';
+
+            const movSel = document.getElementById('movProductId');
+            const prevMov = movSel.value;
+            movSel.innerHTML = prods.filter(p => !p.is_combo).map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.avg_sku)}) — Qty: ${p.current_qty}</option>`).join('');
+            if (prevMov) movSel.value = prevMov;
+        }
+
+        function renderLiveStockTable() {
+            const q = (document.getElementById('liveSearchInput')?.value || '').trim().toLowerCase();
+            const cat = document.getElementById('liveCategoryFilter')?.value || 'ALL';
+            const stFilter = document.getElementById('liveStatusFilter')?.value || 'ALL';
+
+            const list = (stockData.products || []).filter(p => {
+                if (cat !== 'ALL' && p.category !== cat) return false;
+                if (stFilter === 'RESERVED' && !(p.reserved_qty > 0)) return false;
+                if (stFilter === 'LOW_OR_OUT' && p.stock_status === 'IN_STOCK') return false;
+                if (stFilter === 'IN_STOCK' && p.stock_status !== 'IN_STOCK') return false;
+                if (q && !(`${p.name} ${p.avg_sku} ${p.category} ${p.pack_size}`.toLowerCase().includes(q))) return false;
+                return true;
+            });
+
+            const tbody = document.getElementById('liveStockTbody');
+            if (list.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="11" class="py-8 text-center text-slate-400 font-bold">No matching products found.</td></tr>';
+                return;
+            }
+
+            const statusBadge = {
+                COMBO_KIT: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-50 text-purple-800 border border-purple-200">Combo Kit (12 Items)</span>',
+                NOT_SET: '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">Zero (0)</span>',
+                IN_STOCK: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">In Stock</span>',
+                LOW_STOCK: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">Low Stock</span>',
+                OUT_OF_STOCK: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-700 border border-slate-300">Zero Stock</span>',
+                SHORTAGE: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">Shortage</span>'
+            };
+
+            tbody.innerHTML = list.map(p => {
+                if (p.is_combo) {
+                    const capPhys = p.combo_capacity_physical ?? p.current_qty ?? 0;
+                    const capAvail = p.combo_capacity_available ?? p.available_qty ?? 0;
+                    const bottle = p.combo_bottleneck ? `<span class="block text-[10px] text-purple-700">Limit: ${escapeHtml(p.combo_bottleneck)}</span>` : '';
+                    return `
+                        <tr class="bg-purple-50/20">
+                            <th scope="row" class="text-left">
+                                <span class="font-extrabold text-purple-950 block">${escapeHtml(p.name)}</span>
+                                <span class="text-[10px] font-mono text-slate-500">${escapeHtml(p.avg_sku)}${p.pack_size ? ' • ' + escapeHtml(p.pack_size) : ''}</span>
+                                ${bottle}
+                            </th>
+                            <td class="font-bold text-purple-700" data-label="Category">${escapeHtml(p.category || 'COMBO')}</td>
+                            <td class="num-cell" data-label="Selling Price">${formatInr(p.selling_price)}</td>
+                            <td class="num-cell text-indigo-700" data-label="PV">${p.pv}</td>
+                            <td class="num-cell text-slate-400" data-label="Last Cost">—</td>
+                            <td class="num-cell font-black text-purple-800" data-label="Can Build">${capPhys} <span class="text-[10px] font-semibold">kits</span></td>
+                            <td class="num-cell text-slate-400" data-label="Reserved">Split</td>
+                            <td class="num-cell font-black text-purple-800" data-label="Avail Kits">${capAvail}</td>
+                            <td class="num-cell text-slate-400" data-label="30d Sold">—</td>
+                            <td data-label="Status">${statusBadge.COMBO_KIT}</td>
+                            <td class="text-right text-[10px] font-bold text-slate-500 whitespace-nowrap" data-label="Actions">Uses 12 Single SKUs</td>
+                        </tr>
+                    `;
+                }
+                const availCls = p.available_qty > 0 ? 'text-emerald-700' : (p.available_qty < 0 ? 'text-rose-700' : 'text-slate-600');
+                const daysTag = p.days_left !== null ? `<span class="block text-[10px] text-slate-400">~${p.days_left}d left</span>` : '';
+                return `
+                    <tr>
+                        <th scope="row" class="text-left">
+                            <span class="font-extrabold text-slate-900 block">${escapeHtml(p.name)}</span>
+                            <span class="text-[10px] font-mono text-slate-400">${escapeHtml(p.avg_sku)}${p.pack_size ? ' • ' + escapeHtml(p.pack_size) : ''}</span>
+                        </th>
+                        <td class="font-semibold text-slate-600" data-label="Category">${escapeHtml(p.category || '—')}</td>
+                        <td class="num-cell" data-label="Selling Price">${formatInr(p.selling_price)}</td>
+                        <td class="num-cell text-indigo-700" data-label="PV">${p.pv}</td>
+                        <td class="num-cell text-slate-600" data-label="Last Cost">${p.last_cost_price !== null ? formatInr(p.last_cost_price) : '—'}</td>
+                        <td class="num-cell text-slate-900 font-black" data-label="Physical Qty">${p.current_qty}</td>
+                        <td class="num-cell text-amber-700" data-label="Reserved">${p.reserved_qty > 0 ? p.reserved_qty : '0'}</td>
+                        <td class="num-cell font-black ${availCls}" data-label="Free Stock">${p.available_qty}</td>
+                        <td class="num-cell text-slate-600" data-label="30d Sold">${p.sold_30d}${daysTag}</td>
+                        <td data-label="Status">${statusBadge[p.stock_status] || ''}</td>
+                        <td class="text-right whitespace-nowrap" data-label="Actions">
+                            <button type="button" onclick="openMovementDialog(${p.id}, 'PURCHASE_IN')" class="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold cursor-pointer">+ In</button>
+                            <button type="button" onclick="openMovementDialog(${p.id}, 'MANUAL_ADJUST')" class="ml-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-[11px] font-bold cursor-pointer">Adjust</button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderOpeningGrid() {
+            const q = (document.getElementById('openingSearchInput')?.value || '').trim().toLowerCase();
+            const list = (stockData.products || []).filter(p => !p.is_combo && (!q || `${p.name} ${p.avg_sku}`.toLowerCase().includes(q)));
+            const tbody = document.getElementById('openingGridTbody');
+
+            tbody.innerHTML = list.map(p => `
+                <tr data-product-id="${p.id}">
+                    <th scope="row" class="text-left">
+                        <span class="font-extrabold text-slate-900 block">${escapeHtml(p.name)}</span>
+                        <span class="text-[10px] font-mono text-slate-400">${escapeHtml(p.avg_sku)}</span>
+                    </th>
+                    <td class="num-cell" data-label="Price">${formatInr(p.selling_price)}</td>
+                    <td class="num-cell text-indigo-700" data-label="PV">${p.pv}</td>
+                    <td class="num-cell font-black text-slate-700" data-label="Current Qty">${p.current_qty}</td>
+                    <td data-label="New Opening Qty">
+                        <input type="number" step="1" data-field="qty" data-orig="${p.current_qty}" value="${p.current_qty}" class="stk-input w-28 text-right tabular-nums">
+                    </td>
+                    <td data-label="Low Alert">
+                        <input type="number" min="0" step="1" data-field="threshold" data-orig="${p.low_stock_threshold}" value="${p.low_stock_threshold}" class="stk-input w-24 text-right tabular-nums">
+                    </td>
+                    <td data-label="Cost Rate ₹">
+                        <input type="number" min="0" step="0.01" data-field="cost" data-orig="${p.last_cost_price ?? ''}" value="${p.last_cost_price ?? ''}" placeholder="Optional" class="stk-input w-28 text-right tabular-nums">
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function renderPickingAndReturns() {
+            const picking = stockData.pickingList || [];
+            const pBody = document.getElementById('pickingListTbody');
+            pBody.innerHTML = picking.length === 0
+                ? '<tr><td colspan="6" class="py-6 text-center text-slate-400 font-bold">No Pending / Waiting dispatch items right now.</td></tr>'
+                : picking.map(p => {
+                    const ready = p.available_qty >= 0;
+                    return `
+                        <tr>
+                            <th scope="row" class="text-left">
+                                <span class="font-extrabold text-slate-900">${escapeHtml(p.name)}</span>
+                                <span class="ml-2 text-[10px] font-mono text-slate-400">${escapeHtml(p.avg_sku)}</span>
+                            </th>
+                            <td class="num-cell" data-label="Pending Orders">${p.pending_orders_count}</td>
+                            <td class="num-cell text-amber-700 font-black" data-label="Required Qty">${p.reserved_qty}</td>
+                            <td class="num-cell" data-label="Physical">${p.current_qty}</td>
+                            <td class="num-cell font-black ${ready ? 'text-emerald-700' : 'text-rose-700'}" data-label="After Dispatch">${p.available_qty}</td>
+                            <td data-label="Readiness">${ready
+                                ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">Ready</span>'
+                                : `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">Short by ${Math.abs(p.available_qty)}</span>`
+                            }</td>
+                        </tr>
+                    `;
+                }).join('');
+
+            const rets = stockData.pendingReturns || [];
+            const rBody = document.getElementById('pendingReturnsTbody');
+            rBody.innerHTML = rets.length === 0
+                ? '<tr><td colspan="4" class="py-6 text-center text-slate-400 font-bold">All returned orders have been reviewed.</td></tr>'
+                : rets.map(r => {
+                    const itemsText = (Array.isArray(r.items_resolved_json) ? r.items_resolved_json : [])
+                        .map(i => `${i.name} × ${i.qty}`).join(', ') || 'No mapped items';
+                    return `
+                        <tr>
+                            <th scope="row" class="font-black text-slate-900">${escapeHtml(r.order_no)}</th>
+                            <td data-label="Customer">${escapeHtml(r.customer_name || 'Member')} (${escapeHtml(r.member_id || '')})</td>
+                            <td class="font-semibold text-slate-700" data-label="Items">${escapeHtml(itemsText)}</td>
+                            <td class="text-right whitespace-nowrap" data-label="Decision">
+                                <button type="button" onclick="resolveReturnOrder('${escapeHtml(r.order_no)}', 'GOOD')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold cursor-pointer">Good (+Restock)</button>
+                                <button type="button" onclick="resolveReturnOrder('${escapeHtml(r.order_no)}', 'DAMAGED')" class="ml-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold cursor-pointer">Damaged (Loss)</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+        }
+
+        function renderLedgerTable() {
+            const q = (document.getElementById('ledgerSearchInput')?.value || '').trim().toLowerCase();
+            const list = (stockData.recentLedger || []).filter(l => {
+                if (!q) return true;
+                return `${l.product_name} ${l.avg_sku} ${l.movement_type} ${l.order_no} ${l.bill_no} ${l.supplier_name} ${l.note}`.toLowerCase().includes(q);
+            });
+
+            const tbody = document.getElementById('ledgerTbody');
+            if (list.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 font-bold">No stock movements recorded yet. Enter Opening Stock or Dispatch orders to see movements here.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = list.map(l => {
+                const delta = Number(l.qty_delta || 0);
+                const dCls = delta > 0 ? 'text-emerald-700' : (delta < 0 ? 'text-rose-700' : 'text-slate-500');
+                const dt = l.created_at ? new Date(l.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+                return `
+                    <tr>
+                        <td class="text-slate-500 whitespace-nowrap" data-label="Date">${escapeHtml(dt)}</td>
+                        <th scope="row" class="text-left font-bold text-slate-900">${escapeHtml(l.product_name)}</th>
+                        <td data-label="Type"><span class="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-black">${escapeHtml(l.movement_type)}</span></td>
+                        <td class="num-cell ${dCls}" data-label="Qty (+/-)">${delta > 0 ? '+' + delta : delta}</td>
+                        <td class="num-cell text-rose-600" data-label="Damaged">${Number(l.damaged_qty || 0) > 0 ? l.damaged_qty : '—'}</td>
+                        <td class="num-cell font-black" data-label="Balance">${l.balance_after}</td>
+                        <td class="num-cell text-slate-600" data-label="Cost">${l.unit_cost !== null ? formatInr(l.unit_cost) : '—'}</td>
+                        <td class="font-mono text-xs font-bold text-indigo-700" data-label="Ref">${escapeHtml(l.order_no || l.bill_no || '—')}</td>
+                        <td class="text-slate-600 text-xs" data-label="Note">${escapeHtml([l.supplier_name, l.note].filter(Boolean).join(' • ') || '—')}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderUnmatchedTable() {
+            const list = stockData.unmatchedItems || [];
+            const prods = stockData.products || [];
+            const tbody = document.getElementById('unmatchedTbody');
+
+            if (list.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" class="py-8 text-center text-emerald-700 font-bold">All order line items matched 100%!</td></tr>';
+                return;
+            }
+
+            const optsHtml = prods.filter(p => !p.is_combo).map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+            tbody.innerHTML = list.map((u, idx) => `
+                <tr>
+                    <th scope="row" class="font-bold text-slate-900">${escapeHtml(u.label)}</th>
+                    <td class="num-cell text-amber-700" data-label="Pending Qty">${u.pendingQty}</td>
+                    <td class="num-cell text-slate-600" data-label="Orders Seen">${u.totalOccurrences}</td>
+                    <td data-label="Map to Product">
+                        <div class="flex items-center gap-2">
+                            <select id="aliasSelect_${idx}" class="stk-select text-xs flex-grow">${optsHtml}</select>
+                            <button type="button" onclick="mapAliasRow(${idx}, '${encodeURIComponent(u.label)}')" class="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-extrabold cursor-pointer">Map</button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        /* ==================== ACTIONS ==================== */
+        async function syncAviraProducts() {
+            const btn = document.getElementById('btnSyncAvgProducts');
+            const icon = document.getElementById('syncProdIcon');
+            btn.disabled = true;
+            icon.classList.add('fa-spin');
+            try {
+                const res = await fetch('/admin/api/stock/sync-products', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Sync failed');
+                stockData = data.overview;
+                renderAllStockViews();
+                showNotice(data.msg);
+            } catch (err) {
+                showNotice(err.message, true);
+            } finally {
+                btn.disabled = false;
+                icon.classList.remove('fa-spin');
+            }
+        }
+
+        async function submitOpeningStockGrid() {
+            const rows = Array.from(document.querySelectorAll('#openingGridTbody tr[data-product-id]'));
+            const entries = [];
+            rows.forEach(tr => {
+                const id = parseInt(tr.dataset.productId, 10);
+                const qEl = tr.querySelector('[data-field="qty"]');
+                const tEl = tr.querySelector('[data-field="threshold"]');
+                const cEl = tr.querySelector('[data-field="cost"]');
+                if (qEl.value !== qEl.dataset.orig || tEl.value !== tEl.dataset.orig || cEl.value !== cEl.dataset.orig) {
+                    entries.push({
+                        id,
+                        qty: qEl.value,
+                        low_stock_threshold: tEl.value,
+                        cost_price: cEl.value
+                    });
+                }
+            });
+
+            if (entries.length === 0) {
+                showNotice('No quantities or limits were changed.', false);
+                return;
+            }
+
+            const btn = document.getElementById('btnSaveOpeningBulk');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/admin/api/stock/opening-bulk', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ entries })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Save failed');
+                stockData = data.overview;
+                renderAllStockViews();
+                showNotice(data.msg);
+            } catch (err) {
+                showNotice(err.message, true);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function openMovementDialog(productId = null, type = 'PURCHASE_IN') {
+            const dlg = document.getElementById('stockMovementDialog');
+            if (productId) document.getElementById('movProductId').value = String(productId);
+            document.getElementById('movType').value = type;
+            document.getElementById('movQty').value = '';
+            document.getElementById('movCost').value = '';
+            document.getElementById('movSupplier').value = '';
+            document.getElementById('movBillNo').value = '';
+            document.getElementById('movNote').value = '';
+            toggleMovementFields();
+            dlg.showModal();
+        }
+
+        function closeMovementDialog() {
+            const dlg = document.getElementById('stockMovementDialog');
+            if (dlg && dlg.open) dlg.close();
+        }
+
+        function toggleMovementFields() {
+            const t = document.getElementById('movType').value;
+            const wrap = document.getElementById('movPurchaseFields');
+            wrap.style.display = t === 'PURCHASE_IN' ? 'grid' : 'none';
+        }
+
+        document.getElementById('stockMovementForm')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('btnSubmitMovement');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/admin/api/stock/movement', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        productId: document.getElementById('movProductId').value,
+                        movementType: document.getElementById('movType').value,
+                        qty: document.getElementById('movQty').value,
+                        unitCost: document.getElementById('movCost').value,
+                        supplierName: document.getElementById('movSupplier').value,
+                        billNo: document.getElementById('movBillNo').value,
+                        note: document.getElementById('movNote').value
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Save failed');
+                stockData = data.overview;
+                renderAllStockViews();
+                closeMovementDialog();
+                showNotice(data.msg);
+            } catch (err) {
+                showNotice(err.message, true);
+            } finally {
+                btn.disabled = false;
+            }
+        });
+
+        async function resolveReturnOrder(orderNo, returnCondition) {
+            try {
+                const res = await fetch('/admin/api/stock/resolve-return', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ orderNo, returnCondition })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Failed to resolve return');
+                stockData = data.overview;
+                renderAllStockViews();
+                showNotice(data.msg);
+            } catch (err) {
+                showNotice(err.message, true);
+            }
+        }
+
+        async function mapAliasRow(idx, encodedLabel) {
+            const label = decodeURIComponent(encodedLabel);
+            const productId = document.getElementById(`aliasSelect_${idx}`)?.value;
+            if (!productId) return;
+            try {
+                const res = await fetch('/admin/api/stock/map-alias', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ stockProductId: productId, aliasLabel: label })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Alias mapping failed');
+                stockData = data.overview;
+                renderAllStockViews();
+                showNotice(data.msg);
+            } catch (err) {
+                showNotice(err.message, true);
+            }
+        }
+
+        function openResetStockDialog() {
+            document.getElementById('resetStockDialog')?.showModal();
+        }
+
+        function closeResetStockDialog() {
+            const dlg = document.getElementById('resetStockDialog');
+            if (dlg && dlg.open) dlg.close();
+        }
+
+        async function executeStockResetAll() {
+            const btn = document.getElementById('btnConfirmResetAll');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/admin/api/stock/reset-all', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Reset failed');
+                stockData = data.overview;
+                renderAllStockViews();
+                closeResetStockDialog();
+                showNotice(data.msg);
+            } catch (err) {
+                showNotice(err.message, true);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', renderAllStockViews);
+    </script>
+</body>
+</html>

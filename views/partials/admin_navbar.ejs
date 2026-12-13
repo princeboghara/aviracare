@@ -150,48 +150,25 @@
                 <span>Consignments</span>
             </a>
 
-            <!-- 3. Orders (Separate Pages per Section) -->
-            <div class="ref-accordion-item">
-                <button type="button" onclick="toggleRefAccordion(this)" class="ref-nav-item w-full justify-between cursor-pointer">
-                    <span class="flex items-center gap-3">
-                        <i class="fa-solid fa-receipt text-sm w-4 text-center"></i>
-                        <span>Orders</span>
-                    </span>
-                    <i class="fa-solid fa-chevron-down text-[10px] text-slate-400 ref-chevron transition-transform duration-200"></i>
-                </button>
-                <div class="ref-sub-menu pl-4 mt-1 space-y-0.5">
-                    <a href="/admin/orders/pending" class="ref-sub-link">
-                        <i class="fa-solid fa-clock text-[11px] w-3.5 text-center text-amber-500"></i>
-                        <span>1. Pending Dispatch</span>
-                    </a>
-                    <a href="/admin/orders/waiting" class="ref-sub-link">
-                        <i class="fa-solid fa-hourglass-half text-[11px] w-3.5 text-center text-orange-500"></i>
-                        <span>2. Waiting</span>
-                    </a>
-                    <a href="/admin/orders/dispatched" class="ref-sub-link">
-                        <i class="fa-solid fa-truck-fast text-[11px] w-3.5 text-center text-emerald-600"></i>
-                        <span>3. Dispatched Order</span>
-                    </a>
-                    <a href="/admin/orders/shoppy" class="ref-sub-link">
-                        <i class="fa-solid fa-shop text-[11px] w-3.5 text-center text-teal-600"></i>
-                        <span>4. Shoppy</span>
-                    </a>
-                    <a href="/admin/orders/returned" class="ref-sub-link">
-                        <i class="fa-solid fa-rotate-left text-[11px] w-3.5 text-center text-rose-600"></i>
-                        <span>5. Returned Order</span>
-                    </a>
-                    <a href="/admin/orders/redispatched" class="ref-sub-link">
-                        <i class="fa-solid fa-paper-plane text-[11px] w-3.5 text-center text-violet-600"></i>
-                        <span>6. Redispatched</span>
-                    </a>
-                    <a href="/admin/orders/all" class="ref-sub-link">
-                        <i class="fa-solid fa-layer-group text-[11px] w-3.5 text-center text-slate-500"></i>
-                        <span>All Orders</span>
-                    </a>
-                </div>
-            </div>
+            <!-- 3. Orders -->
+            <a href="/admin/orders/pending" class="ref-nav-item">
+                <i class="fa-solid fa-receipt text-sm w-4 text-center"></i>
+                <span>Orders</span>
+            </a>
 
-            <!-- 4. Reports / Tracking -->
+            <!-- 4. Warehouse Stock Management -->
+            <a href="/admin/stock" class="ref-nav-item">
+                <i class="fa-solid fa-boxes-stacked text-sm w-4 text-center text-emerald-600"></i>
+                <span>Stock</span>
+            </a>
+
+            <!-- 5. Financial, Weekly, Monthly, Daily & Shark Tank EBITDA Analysis -->
+            <a href="/admin/weekly-report" class="ref-nav-item">
+                <i class="fa-solid fa-chart-line text-sm w-4 text-center text-indigo-600"></i>
+                <span>Financial &amp; EBITDA</span>
+            </a>
+
+            <!-- 5. Reports / Tracking -->
             <a href="/admin/live-tracking" class="ref-nav-item">
                 <i class="fa-solid fa-chart-simple text-sm w-4 text-center"></i>
                 <span>Reports</span>
@@ -338,7 +315,7 @@
         document.querySelectorAll("aside a").forEach(link => {
             const href = link.getAttribute("href");
             const isMatch = href === path ||
-                (path === '/admin/orders-master' && href === '/admin/orders/pending') ||
+                (href === '/admin/orders/pending' && (path.startsWith('/admin/orders') || path === '/admin/orders-master')) ||
                 (path === '/admin/manual-entry' && href === '/admin/consignment');
             if (isMatch) {
                 link.classList.add(link.classList.contains('ref-sub-link') ? 'active-sub' : 'active-nav');

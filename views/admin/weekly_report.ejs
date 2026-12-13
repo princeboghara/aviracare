@@ -1,0 +1,1986 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+    <%- include('../partials/head_meta') %>
+    <title>Executive Financial, Daily, Monthly &amp; EBITDA Intelligence - AviraCare</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    <style>
+        body {
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+
+        .wr-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.04);
+        }
+
+        .kpi-article {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            padding: 1rem 1.125rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+            transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+            container-type: inline-size;
+        }
+        @media (hover: hover) and (pointer: fine) {
+            .kpi-article:hover {
+                border-color: #93c5fd;
+                box-shadow: 0 8px 20px -4px rgba(37, 99, 235, 0.08);
+                transform: translateY(-1px);
+            }
+        }
+
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+
+        .sr-only-live {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+
+        /* Accessible Filter Controls */
+        .wr-filter-input,
+        .wr-filter-select {
+            min-height: 44px;
+            font-size: 0.875rem;
+            padding: 0.5rem 0.75rem;
+            border-radius: 0.75rem;
+            border: 1.5px solid #cbd5e1;
+            background: #ffffff;
+            color: #0f172a;
+            font-weight: 600;
+        }
+        .wr-filter-input:focus-visible,
+        .wr-filter-select:focus-visible,
+        .wr-btn:focus-visible,
+        .exec-tab-btn:focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        .preset-pill {
+            padding: 0.45rem 0.75rem;
+            border-radius: 0.625rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            border: 1px solid #e2e8f0;
+            background: #f8fafc;
+            color: #475569;
+            transition: all 0.15s ease;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .preset-pill:hover {
+            background: #eff6ff;
+            border-color: #bfdbfe;
+            color: #1d4ed8;
+        }
+        .preset-pill[aria-pressed="true"] {
+            background: #0f172a;
+            border-color: #0f172a;
+            color: #ffffff;
+        }
+
+        /* Accessible Single-Row Scrollable Tablist (modern-web-guidance: tabs) */
+        .exec-tablist {
+            display: flex;
+            overflow-x: auto;
+            gap: 0.25rem;
+            border-bottom: 1px solid #e2e8f0;
+            background: #ffffff;
+            padding: 0 0.75rem;
+            border-radius: 1rem 1rem 0 0;
+            scrollbar-width: thin;
+        }
+
+        .exec-tab-btn {
+            position: relative;
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.9rem 1rem;
+            font-size: 0.8125rem;
+            font-weight: 700;
+            color: #64748b;
+            background: transparent;
+            border: 0;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: color 0.15s ease, background-color 0.15s ease;
+        }
+        .exec-tab-btn:hover {
+            color: #0f172a;
+            background: #f8fafc;
+        }
+        .exec-tab-btn[aria-selected="true"] {
+            color: #4f46e5;
+        }
+        .exec-tab-btn[aria-selected="true"]::after {
+            content: "";
+            position: absolute;
+            inset: auto 0 0;
+            border-block-end: 3px solid #4f46e5;
+        }
+
+        /* Responsive Scrollable Table Region (modern-web-guidance: responsive-table) */
+        .weekly-table-wrap {
+            overflow: auto;
+            max-inline-size: 100%;
+            max-block-size: min(640px, 75vh);
+            container-type: inline-size;
+            border-radius: 0.875rem;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
+        .weekly-table-wrap:focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        .weekly-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 0.73rem;
+        }
+
+        .weekly-table thead th {
+            position: sticky;
+            inset-block-start: 0;
+            z-index: 3;
+            background: #0f172a;
+            color: #f8fafc;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.02em;
+            font-size: 0.64rem;
+            padding: 0.6rem 0.45rem;
+            border-bottom: 1px solid #334155;
+            white-space: nowrap;
+            text-align: left;
+        }
+        .weekly-table thead th.num-col {
+            text-align: right;
+        }
+
+        .weekly-table tbody td,
+        .weekly-table tbody th {
+            padding: 0.5rem 0.45rem;
+            border-bottom: 1px solid #e2e8f0;
+            border-right: 1px solid #f1f5f9;
+            vertical-align: top;
+            white-space: nowrap;
+        }
+
+        .weekly-table tbody th.week-date-cell {
+            font-weight: 800;
+            color: #0f172a;
+            border-right: 1px solid #cbd5e1;
+        }
+        .weekly-table tbody th.week-date-cell.sticky-first-col {
+            position: sticky;
+            inset-inline-start: 0;
+            z-index: 1;
+            border-right: 2px solid #cbd5e1;
+        }
+
+        .weekly-table tbody tr.week-band-even > td,
+        .weekly-table tbody tr.week-band-even > th {
+            background-color: #ffffff;
+        }
+        .weekly-table tbody tr.week-band-odd > td,
+        .weekly-table tbody tr.week-band-odd > th {
+            background-color: #f8fafc;
+        }
+        .weekly-table tbody tr.week-start-row > td,
+        .weekly-table tbody tr.week-start-row > th {
+            border-top: 2px solid #cbd5e1;
+        }
+        .weekly-table tbody tr:hover > td {
+            background-color: #eff6ff !important;
+        }
+
+        .weekly-table tfoot th,
+        .weekly-table tfoot td {
+            position: sticky;
+            inset-block-end: 0;
+            z-index: 2;
+            background: #f1f5f9;
+            color: #0f172a;
+            font-weight: 900;
+            padding: 0.55rem 0.45rem;
+            border-top: 2px solid #94a3b8;
+            white-space: nowrap;
+        }
+
+        .num-cell {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+            font-weight: 600;
+        }
+
+        .span-metric-cell {
+            vertical-align: middle !important;
+            background-clip: padding-box;
+        }
+
+        .mobile-sub-badge {
+            display: none;
+        }
+
+        @container (width < 680px) {
+            .weekly-table,
+            .weekly-table thead,
+            .weekly-table tbody,
+            .weekly-table tfoot,
+            .weekly-table tr,
+            .weekly-table th,
+            .weekly-table td {
+                display: block;
+                width: 100%;
+            }
+            .weekly-table thead {
+                display: none;
+            }
+            .weekly-table tbody tr {
+                border: 1px solid #cbd5e1;
+                border-radius: 0.75rem;
+                margin: 0.65rem;
+                width: calc(100% - 1.3rem);
+                overflow: hidden;
+                background: #ffffff;
+            }
+            .weekly-table tbody th.week-date-cell {
+                position: sticky;
+                inset-block-start: 0;
+                z-index: 2;
+                background: #eef2ff !important;
+                border-right: none;
+                border-bottom: 1px solid #c7d2fe;
+            }
+            .weekly-table tbody td {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 0.75rem;
+                border-right: none;
+                white-space: normal;
+                text-align: right;
+            }
+            .weekly-table tbody td::before {
+                content: attr(data-label);
+                font-weight: 800;
+                font-size: 0.68rem;
+                text-transform: uppercase;
+                color: #64748b;
+                text-align: left;
+            }
+            .mobile-sub-badge {
+                display: inline-block;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans antialiased text-slate-800 w-full overflow-x-hidden block">
+    <%
+        const r = (typeof report !== 'undefined' && report) ? report : {};
+        const k = r.kpis || { totalBusiness: 0, totalIncomePaid: 0, totalCost: 0, totalGst: 0, netProfit: 0, weeksCount: 0 };
+        const s = r.summary || {};
+        const formatInr = (val) => {
+            const num = Number(val || 0);
+            const fmt = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(num));
+            return num < 0 ? `-₹${fmt}` : `₹${fmt}`;
+        };
+    %>
+
+    <%- include('../partials/admin_navbar') %>
+
+    <div class="w-full lg:pl-64 min-h-screen flex flex-col justify-between box-border min-w-0">
+
+        <!-- Top Navigation Bar -->
+        <header class="bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3 sticky top-0 z-40 w-full">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <button type="button" onclick="toggleSidebar()" class="wr-btn p-1.5 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 transition-all flex items-center justify-center cursor-pointer" title="Toggle Sidebar">
+                    <i class="fa-solid fa-bars text-sm"></i>
+                </button>
+                <div class="h-8 w-8 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center flex-shrink-0">
+                    <i class="fa-solid fa-chart-line text-sm"></i>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="text-sm sm:text-base font-black text-slate-900 truncate">Financial, Monthly, Daily &amp; EBITDA Intelligence</h1>
+                    <p class="text-[11px] font-semibold text-slate-500 truncate">Reconciled across Avira Weekly Report, GST Register, Daily Sales &amp; Member Ledger</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <span id="sourceBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border <%= r.source === 'live' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200' %>">
+                    <span class="h-2 w-2 rounded-full <%= r.source === 'live' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500' %>"></span>
+                    <span id="sourceBadgeText"><%= r.source === 'live' ? 'Live • Avira Global' : 'PostgreSQL Snapshot' %></span>
+                </span>
+                <button type="button" id="btnRefreshLive" onclick="fetchWeeklyReport('live')" class="wr-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold shadow-xs transition-all cursor-pointer">
+                    <i id="syncSpinnerIcon" class="fa-solid fa-arrows-rotate text-xs"></i>
+                    <span>Sync Live</span>
+                </button>
+                <a id="btnExportExcel" href="/admin/api/weekly-report/export?from=<%= encodeURIComponent(r.range?.from || '') %>&to=<%= encodeURIComponent(r.range?.to || '') %>" class="wr-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-all">
+                    <i class="fa-solid fa-file-excel text-xs"></i>
+                    <span>Export 5-Sheet Excel</span>
+                </a>
+            </div>
+        </header>
+
+        <main class="flex-grow w-full px-4 sm:px-6 lg:px-8 py-5 space-y-5 box-border">
+            <div id="syncStatusRegion" role="status" aria-live="polite" class="sr-only-live">Executive analytics ready.</div>
+
+            <!-- Warning Alert -->
+            <div id="reportWarningBanner" class="<%= r.warning ? '' : 'hidden' %> rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs font-bold text-amber-900 flex items-center gap-2.5">
+                <i class="fa-solid fa-triangle-exclamation text-amber-600"></i>
+                <span id="reportWarningText"><%= r.warning || '' %></span>
+            </div>
+
+            <!-- Unified Date Range & Quick Presets Filter -->
+            <section class="wr-card p-4">
+                <search>
+                    <form id="weeklyFilterForm" method="GET" action="/admin/weekly-report" aria-labelledby="filterHeading" class="space-y-3">
+                        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                            <div>
+                                <h2 id="filterHeading" class="text-xs font-black uppercase tracking-wider text-slate-500 mb-2">Analysis Period &amp; Quick Presets</h2>
+                                <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick date range presets">
+                                    <button type="button" class="preset-pill" data-preset="4w" aria-pressed="false" onclick="applyDatePreset('4w')">Last 4 Weeks</button>
+                                    <button type="button" class="preset-pill" data-preset="13w" aria-pressed="false" onclick="applyDatePreset('13w')">13 Weeks (Default)</button>
+                                    <button type="button" class="preset-pill" data-preset="6m" aria-pressed="false" onclick="applyDatePreset('6m')">6 Months</button>
+                                    <button type="button" class="preset-pill" data-preset="ytd" aria-pressed="false" onclick="applyDatePreset('ytd')">This Year (2026)</button>
+                                    <button type="button" class="preset-pill" data-preset="all" aria-pressed="false" onclick="applyDatePreset('all')">All History (Since Jun)</button>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 md:flex md:flex-wrap items-end gap-2.5">
+                                <div class="flex flex-col gap-1">
+                                    <label for="fromInput" class="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">From Date</label>
+                                    <input id="fromInput" name="from" type="date" value="<%= r.range?.from || '' %>" class="wr-filter-input">
+                                </div>
+                                <div class="flex flex-col gap-1">
+                                    <label for="toInput" class="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">To Date</label>
+                                    <input id="toInput" name="to" type="date" value="<%= r.range?.to || '' %>" class="wr-filter-input">
+                                </div>
+                                <button type="submit" id="applyFilterBtn" class="wr-btn inline-flex items-center justify-center gap-1.5 px-4 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-xs transition-all cursor-pointer">
+                                    <i class="fa-solid fa-magnifying-glass-chart"></i>
+                                    <span>Fetch Report</span>
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                </search>
+            </section>
+
+            <!-- Top 5 Executive Ledger KPIs (Always Visible Above Tabs) -->
+            <section aria-label="Primary Financial KPIs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                    <article class="kpi-article border-l-4 border-l-slate-900">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Business</p>
+                        <p id="kpiTotalBusiness" class="text-xl xl:text-2xl font-black text-slate-900 tabular-nums mt-1"><%= formatInr(k.totalBusiness) %></p>
+                        <p id="kpiWeeksShown" class="text-[11px] font-semibold text-slate-500 mt-1"><%= k.weeksCount || 0 %> week(s) shown</p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-emerald-600">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Income Paid</p>
+                        <p id="kpiTotalIncome" class="text-xl xl:text-2xl font-black text-emerald-700 tabular-nums mt-1"><%= formatInr(k.totalIncomePaid) %></p>
+                        <p id="kpiIncomePct" class="text-[11px] font-semibold text-slate-500 mt-1">Net after deductions (<%= s.payoutRatioPct || 0 %>%)</p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-amber-500">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Cost (COGS)</p>
+                        <p id="kpiTotalCost" class="text-xl xl:text-2xl font-black text-slate-900 tabular-nums mt-1"><%= formatInr(k.totalCost) %></p>
+                        <p id="kpiCostPct" class="text-[11px] font-semibold text-slate-500 mt-1">Product cost (<%= s.costRatioPct || 0 %>%)</p>
+                    </article>
+
+                    <article class="kpi-article border-l-4 border-l-sky-500">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Total GST</p>
+                        <p id="kpiTotalGst" class="text-xl xl:text-2xl font-black text-slate-900 tabular-nums mt-1"><%= formatInr(k.totalGst) %></p>
+                        <p id="kpiGstPct" class="text-[11px] font-semibold text-slate-500 mt-1">GST inside business (<%= s.gstRatioPct || 0 %>%)</p>
+                    </article>
+
+                    <article id="kpiProfitCard" class="kpi-article border-l-4 <%= Number(k.netProfit || 0) >= 0 ? 'border-l-emerald-600 bg-emerald-50/30' : 'border-l-rose-600 bg-rose-50/40' %>">
+                        <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Operating Profit (Pre-Opex)</p>
+                        <p id="kpiNetProfit" class="text-xl xl:text-2xl font-black tabular-nums mt-1 <%= Number(k.netProfit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700' %>"><%= formatInr(k.netProfit) %></p>
+                        <p id="kpiProfitMargin" class="text-[11px] font-semibold text-slate-600 mt-1">Margin: <strong id="kpiMarginVal"><%= s.netMarginPct || 0 %>%</strong> (Biz − Inc − Cost − GST)</p>
+                    </article>
+                </div>
+            </section>
+
+            <!-- Accessible Tabbed Executive Analytics Workspace -->
+            <div class="bg-white border border-slate-200 rounded-2xl shadow-2xs">
+                <div id="execTablist" class="exec-tablist" role="tablist" aria-label="Executive financial views">
+                    <button type="button" role="tab" id="tab-weekly" class="exec-tab-btn" data-tab="weekly" aria-selected="true" tabindex="0">
+                        <i class="fa-solid fa-calendar-week text-indigo-600"></i>
+                        <span>Weekly Breakdown</span>
+                    </button>
+                    <button type="button" role="tab" id="tab-monthly" class="exec-tab-btn" data-tab="monthly" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-calendar-days text-blue-600"></i>
+                        <span>Monthly P&amp;L Analysis</span>
+                    </button>
+                    <button type="button" role="tab" id="tab-daily" class="exec-tab-btn" data-tab="daily" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-clock-rotate-left text-emerald-600"></i>
+                        <span>Daily Sales &amp; States</span>
+                    </button>
+                    <button type="button" role="tab" id="tab-shark" class="exec-tab-btn" data-tab="shark" aria-selected="false" tabindex="-1">
+                        <i class="fa-solid fa-sack-dollar text-amber-600"></i>
+                        <span>Shark Tank &amp; EBITDA CFO</span>
+                    </button>
+                </div>
+
+                <!-- ==================== TAB 1: WEEKLY REPORT ==================== -->
+                <section role="tabpanel" id="panel-weekly" aria-labelledby="tab-weekly" tabindex="0">
+                    <div class="p-4 sm:p-5 space-y-5">
+                        <!-- Deep Weekly Strip -->
+                        <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+                            <article class="wr-card p-3.5 bg-slate-50/50">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Shipping Charged</p>
+                                <p id="statShippingTotal" class="text-base font-black text-slate-900 tabular-nums mt-0.5"><%= formatInr(s.totalShippingCharge) %></p>
+                                <p id="statShippingPct" class="text-[11px] font-semibold text-slate-500 mt-0.5"><%= s.shippingRatioPct || 0 %>% of business</p>
+                            </article>
+                            <article class="wr-card p-3.5 bg-slate-50/50">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Gross Income</p>
+                                <p id="statGrossIncome" class="text-base font-black text-indigo-700 tabular-nums mt-0.5"><%= formatInr(s.totalGrossIncome) %></p>
+                                <p id="statDeductionsNote" class="text-[11px] font-semibold text-slate-500 mt-0.5">Deducted: <%= formatInr(s.totalDeductions) %></p>
+                            </article>
+                            <article class="wr-card p-3.5 bg-slate-50/50">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">TDS / Admin / Repurch.</p>
+                                <p id="statTds" class="text-xs font-extrabold text-slate-800 tabular-nums mt-1">TDS: <%= formatInr(s.totalTds) %></p>
+                                <p id="statAdminRep" class="text-[11px] font-semibold text-slate-500 tabular-nums mt-0.5">Adm: <%= formatInr(s.totalAdminCharge) %> • Rep: <%= formatInr(s.totalRepurchase) %></p>
+                            </article>
+                            <article class="wr-card p-3.5 bg-slate-50/50">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Weekly Avg (Biz / Profit)</p>
+                                <p id="statAvgBiz" class="text-sm font-black text-slate-900 tabular-nums mt-0.5"><%= formatInr(s.avgWeeklyBusiness) %></p>
+                                <p id="statAvgProfit" class="text-[11px] font-bold text-emerald-700 tabular-nums mt-0.5">Avg Profit: <%= formatInr(s.avgWeeklyProfit) %></p>
+                            </article>
+                            <article class="wr-card p-3.5 bg-slate-50/50">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Best Profit Week</p>
+                                <p id="statBestProfitVal" class="text-base font-black text-emerald-700 tabular-nums mt-0.5"><%= s.bestWeek ? formatInr(s.bestWeek.netProfit) : '—' %></p>
+                                <p id="statBestProfitDate" class="text-[11px] font-semibold text-slate-500 truncate mt-0.5"><%= s.bestWeek ? s.bestWeek.dateLabel : '—' %></p>
+                            </article>
+                            <article class="wr-card p-3.5 bg-slate-50/50">
+                                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Profit vs Loss Weeks</p>
+                                <p id="statWinLoss" class="text-base font-black text-slate-900 tabular-nums mt-0.5">
+                                    <span class="text-emerald-700"><%= s.profitableWeeksCount || 0 %></span>
+                                    <span class="text-slate-400">/</span>
+                                    <span class="text-rose-600"><%= s.lossWeeksCount || 0 %></span>
+                                </p>
+                                <p id="statWorstWeekNote" class="text-[11px] font-semibold text-slate-500 truncate mt-0.5">Low: <%= s.worstWeek ? `${formatInr(s.worstWeek.netProfit)} (${s.worstWeek.dateLabel.slice(0, 10)})` : '—' %></p>
+                            </article>
+                        </div>
+
+                        <!-- Weekly Charts -->
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                            <div class="wr-card p-4 sm:p-5 lg:col-span-2 flex flex-col justify-between">
+                                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                    <div>
+                                        <h2 class="text-sm font-black text-slate-900">Weekly Business, Payout &amp; Net Profit Trend</h2>
+                                        <p class="text-[11px] font-semibold text-slate-500">Chronological week-by-week financial comparison (₹)</p>
+                                    </div>
+                                    <span id="chartWeeksLabel" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200"><%= k.weeksCount || 0 %> Weeks</span>
+                                </div>
+                                <div class="relative w-full h-[290px]">
+                                    <canvas id="weeklyTrendChart" aria-label="Weekly business and profit trend chart"></canvas>
+                                </div>
+                            </div>
+
+                            <div class="wr-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+                                <div>
+                                    <h2 class="text-sm font-black text-slate-900">Income Type Distribution</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Share of net income paid across streams</p>
+                                </div>
+                                <div class="relative w-full h-[175px]">
+                                    <canvas id="incomeShareChart" aria-label="Income type distribution doughnut chart"></canvas>
+                                </div>
+                                <div id="incomeSummaryList" class="space-y-1.5 max-h-[165px] overflow-y-auto pr-1"></div>
+                            </div>
+                        </div>
+
+                        <!-- Income Type Matrix -->
+                        <div class="wr-card p-4 sm:p-5">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <div>
+                                    <h2 class="text-sm font-black text-slate-900">Income Type Totals &amp; Deductions Analysis</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Aggregated Gross, TDS, Admin Charge, Repurchase &amp; Net Paid for selected range</p>
+                                </div>
+                                <span class="text-[11px] font-bold text-slate-500" id="incomeTypesCountBadge"></span>
+                            </div>
+                            <div class="overflow-x-auto rounded-xl border border-slate-200">
+                                <table class="w-full text-xs border-collapse">
+                                    <thead>
+                                        <tr class="bg-slate-100 text-slate-600 uppercase text-[10px] font-black tracking-wider border-b border-slate-200">
+                                            <th class="py-2.5 px-3 text-left">Income Type</th>
+                                            <th class="py-2.5 px-3 text-right">Weeks</th>
+                                            <th class="py-2.5 px-3 text-right">Gross (₹)</th>
+                                            <th class="py-2.5 px-3 text-right">TDS (₹)</th>
+                                            <th class="py-2.5 px-3 text-right">Admin (₹)</th>
+                                            <th class="py-2.5 px-3 text-right">Repurchase (₹)</th>
+                                            <th class="py-2.5 px-3 text-right">Net Paid (₹)</th>
+                                            <th class="py-2.5 px-3 text-right">Share %</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="incomeAnalysisTbody" class="divide-y divide-slate-100"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Weekly 13-Col Table -->
+                        <div class="wr-card p-4 sm:p-5 space-y-3">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                    <h2 id="weeklyTableHeading" class="text-sm font-black text-slate-900">Avira Control Weekly Breakdown Table</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Exact columns from /AVGControl/weekly with profit margins and week-over-week delta</p>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <label for="incomeTypeFilter" class="sr-only">Filter by Income Stream</label>
+                                    <select id="incomeTypeFilter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white" onchange="renderWeeklyBreakdownTable()">
+                                        <option value="ALL">All Income Types</option>
+                                    </select>
+                                    <div class="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1" role="group" aria-label="Table density mode">
+                                        <button type="button" id="btnModeDetailed" onclick="setTableViewMode('detailed')" class="px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-slate-900 shadow-2xs cursor-pointer transition-all">Detailed Rows</button>
+                                        <button type="button" id="btnModeCompact" onclick="setTableViewMode('compact')" class="px-3 py-1 rounded-lg text-xs font-extrabold text-slate-600 hover:text-slate-900 cursor-pointer transition-all">Week Summary</button>
+                                    </div>
+                                    <span id="filteredRowStatus" class="text-[11px] font-bold text-slate-500"></span>
+                                </div>
+                            </div>
+
+                            <div tabindex="0" role="region" aria-labelledby="weeklyTableHeading" class="weekly-table-wrap">
+                                <table class="weekly-table" id="weeklyBreakdownTable">
+                                    <caption id="weekly-table-caption" class="sr-only-live">Weekly business, cost, GST, net profit, and income type breakdown</caption>
+                                    <thead id="weeklyTableThead"></thead>
+                                    <tbody id="weeklyTableTbody"></tbody>
+                                    <tfoot id="weeklyTableTfoot"></tfoot>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 2: MONTHLY P&L & EBITDA ANALYSIS ==================== -->
+                <section role="tabpanel" id="panel-monthly" aria-labelledby="tab-monthly" hidden>
+                    <div class="p-4 sm:p-5 space-y-5">
+                        <div class="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/70 border border-indigo-200 rounded-xl px-4 py-3">
+                            <div class="text-xs font-semibold text-indigo-950">
+                                <strong>Monthly Calendar Reconciliation:</strong> Exact monthly invoices, Taxable Ex-GST Revenue &amp; GST come from Avira's Sales/GST Register; COGS &amp; MLM Commissions are allocated daily-revenue-weighted from Weekly P&amp;L.
+                            </div>
+                            <button type="button" onclick="applyDatePreset('all')" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap">
+                                Load Full Company History (Jun–Dec)
+                            </button>
+                        </div>
+
+                        <!-- Monthly Headline KPIs -->
+                        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                            <article class="kpi-article border-l-4 border-l-indigo-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Monthly Avg Revenue</p>
+                                <p id="monAvgRev" class="text-xl font-black text-slate-900 tabular-nums mt-1">₹0.00</p>
+                                <p id="monCountNote" class="text-[11px] font-semibold text-slate-500 mt-1">0 months analyzed</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-emerald-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Latest Full Month</p>
+                                <p id="monLatestFullVal" class="text-xl font-black text-emerald-700 tabular-nums mt-1">₹0.00</p>
+                                <p id="monLatestFullLabel" class="text-[11px] font-semibold text-slate-500 mt-1">—</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-blue-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Current Month Pace (MTD)</p>
+                                <p id="monMtdProjected" class="text-xl font-black text-blue-700 tabular-nums mt-1">₹0.00</p>
+                                <p id="monMtdActual" class="text-[11px] font-semibold text-slate-500 mt-1">Projected full-month run rate</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-amber-500">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">CMGR (Monthly Growth)</p>
+                                <p id="monCmgr" class="text-xl font-black text-slate-900 tabular-nums mt-1">0%</p>
+                                <p id="monGrossMarginAvg" class="text-[11px] font-semibold text-slate-500 mt-1">CM1 Gross Margin: 0%</p>
+                            </article>
+                        </div>
+
+                        <!-- Monthly Trend Chart -->
+                        <div class="wr-card p-4 sm:p-5">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <div>
+                                    <h2 class="text-sm font-black text-slate-900">Monthly Revenue, COGS, Commissions &amp; Pre-Opex EBITDA</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Calendar month P&amp;L stack (Ex-GST Revenue vs Costs vs Operating EBITDA)</p>
+                                </div>
+                            </div>
+                            <div class="relative w-full h-[310px]">
+                                <canvas id="monthlyPnlChart" aria-label="Monthly financial P&L comparison chart"></canvas>
+                            </div>
+                        </div>
+
+                        <!-- Monthly P&L Table -->
+                        <div class="wr-card p-4 sm:p-5 space-y-3">
+                            <div>
+                                <h2 id="monthlyTableHeading" class="text-sm font-black text-slate-900">Monthly Calendar P&amp;L &amp; Unit Margins</h2>
+                                <p class="text-[11px] font-semibold text-slate-500">CM1 Gross Profit = Taxable Ex-GST − COGS | Operating EBITDA (Pre-Opex) = Business − Income − COGS − GST</p>
+                            </div>
+                            <div tabindex="0" role="region" aria-labelledby="monthlyTableHeading" class="weekly-table-wrap">
+                                <table class="weekly-table" id="monthlyPnlTable">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Month</th>
+                                            <th scope="col" class="num-col">Orders</th>
+                                            <th scope="col" class="num-col">Buyers</th>
+                                            <th scope="col" class="num-col">Net Collected</th>
+                                            <th scope="col" class="num-col">MoM %</th>
+                                            <th scope="col" class="num-col">AOV</th>
+                                            <th scope="col" class="num-col">Taxable (Ex-GST)</th>
+                                            <th scope="col" class="num-col">GST</th>
+                                            <th scope="col" class="num-col">COGS</th>
+                                            <th scope="col" class="num-col">Gross Profit (CM1)</th>
+                                            <th scope="col" class="num-col">CM1 %</th>
+                                            <th scope="col" class="num-col">Commissions Paid</th>
+                                            <th scope="col" class="num-col">Pre-Opex EBITDA</th>
+                                            <th scope="col" class="num-col">EBITDA %</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="monthlyPnlTbody"></tbody>
+                                    <tfoot id="monthlyPnlTfoot"></tfoot>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 3: DAILY ANALYSIS & GEOGRAPHY ==================== -->
+                <section role="tabpanel" id="panel-daily" aria-labelledby="tab-daily" hidden>
+                    <div class="p-4 sm:p-5 space-y-5">
+                        <!-- Daily KPIs -->
+                        <div class="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                            <article class="kpi-article border-l-4 border-l-emerald-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Daily Run Rate (DRR)</p>
+                                <p id="dayAvgRev" class="text-xl font-black text-slate-900 tabular-nums mt-1">₹0.00</p>
+                                <p id="dayActiveCount" class="text-[11px] font-semibold text-slate-500 mt-1">Across 0 active selling days</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-blue-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Avg Orders / Day</p>
+                                <p id="dayAvgOrders" class="text-xl font-black text-blue-700 tabular-nums mt-1">0</p>
+                                <p id="dayTotalOrders" class="text-[11px] font-semibold text-slate-500 mt-1">0 total invoices</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-indigo-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Average Order Value (AOV)</p>
+                                <p id="dayAov" class="text-xl font-black text-indigo-700 tabular-nums mt-1">₹0.00</p>
+                                <p id="dayRepeatMix" class="text-[11px] font-semibold text-slate-500 mt-1">Activation vs Repurchase</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-amber-500">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Peak Single Day</p>
+                                <p id="dayBestRev" class="text-xl font-black text-emerald-700 tabular-nums mt-1">₹0.00</p>
+                                <p id="dayBestDate" class="text-[11px] font-semibold text-slate-500 mt-1">—</p>
+                            </article>
+                            <article class="kpi-article border-l-4 border-l-slate-700">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Fulfillment &amp; Reversals</p>
+                                <p id="dayDeliveryRate" class="text-xl font-black text-emerald-700 tabular-nums mt-1">100%</p>
+                                <p id="dayReversalNote" class="text-[11px] font-semibold text-slate-500 mt-1">0 reversed orders</p>
+                            </article>
+                        </div>
+
+                        <!-- Daily Charts: Revenue + 7DMA & Weekday Pattern -->
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                            <div class="wr-card p-4 sm:p-5 lg:col-span-2">
+                                <div class="mb-3">
+                                    <h2 class="text-sm font-black text-slate-900">Daily Revenue &amp; 7-Day Moving Average (₹)</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Day-by-day sales bars overlaid with smoothed 7-day trend curve</p>
+                                </div>
+                                <div class="relative w-full h-[290px]">
+                                    <canvas id="dailyRevenueChart" aria-label="Daily revenue and 7 day moving average chart"></canvas>
+                                </div>
+                            </div>
+
+                            <div class="wr-card p-4 sm:p-5">
+                                <div class="mb-3">
+                                    <h2 class="text-sm font-black text-slate-900">Day-of-Week Sales Pattern</h2>
+                                    <p class="text-[11px] font-semibold text-slate-500">Avg revenue per Sunday–Saturday</p>
+                                </div>
+                                <div class="relative w-full h-[290px]">
+                                    <canvas id="weekdayChart" aria-label="Day of week sales chart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- States + Status Distribution -->
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                            <div class="wr-card p-4 sm:p-5">
+                                <h2 class="text-sm font-black text-slate-900 mb-2">Top States by Revenue (Place of Supply)</h2>
+                                <div class="overflow-x-auto rounded-xl border border-slate-200 max-h-[260px]">
+                                    <table class="w-full text-xs border-collapse">
+                                        <thead>
+                                            <tr class="bg-slate-100 text-slate-600 uppercase text-[10px] font-black">
+                                                <th class="py-2 px-3 text-left">State / Supply Region</th>
+                                                <th class="py-2 px-3 text-right">Orders</th>
+                                                <th class="py-2 px-3 text-right">Revenue (₹)</th>
+                                                <th class="py-2 px-3 text-right">Share %</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="stateBreakdownTbody" class="divide-y divide-slate-100"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div class="wr-card p-4 sm:p-5 flex flex-col justify-between">
+                                <div>
+                                    <h2 class="text-sm font-black text-slate-900 mb-2">Order Type, GST Split &amp; Fulfillment Status</h2>
+                                    <div id="statusBadgesGrid" class="flex flex-wrap gap-2 mb-4"></div>
+                                </div>
+                                <div class="grid grid-cols-2 gap-3 text-xs">
+                                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                        <p class="text-[10px] font-extrabold uppercase text-slate-400">Activation vs Repurchase</p>
+                                        <p id="dailyTypeSplitVal" class="font-black text-slate-900 mt-1">—</p>
+                                    </div>
+                                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                        <p class="text-[10px] font-extrabold uppercase text-slate-400">Inter-State vs Intra-State</p>
+                                        <p id="dailySupplySplitVal" class="font-black text-slate-900 mt-1">—</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Daily Table -->
+                        <div class="wr-card p-4 sm:p-5 space-y-3">
+                            <div>
+                                <h2 id="dailyTableHeading" class="text-sm font-black text-slate-900">Daily Order, Sales &amp; Estimated Contribution Register</h2>
+                                <p class="text-[11px] font-semibold text-slate-500">Exact invoice totals per day; COGS &amp; Commissions pro-rated from containing week's live ratio</p>
+                            </div>
+                            <div tabindex="0" role="region" aria-labelledby="dailyTableHeading" class="weekly-table-wrap">
+                                <table class="weekly-table" id="dailySalesTable">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Date</th>
+                                            <th scope="col">Day</th>
+                                            <th scope="col" class="num-col">Orders</th>
+                                            <th scope="col" class="num-col">Buyers</th>
+                                            <th scope="col" class="num-col">Activ. / Rep.</th>
+                                            <th scope="col" class="num-col">Net Collected</th>
+                                            <th scope="col" class="num-col">Taxable</th>
+                                            <th scope="col" class="num-col">GST</th>
+                                            <th scope="col" class="num-col">Shipping</th>
+                                            <th scope="col" class="num-col">AOV</th>
+                                            <th scope="col" class="num-col">7-Day Avg</th>
+                                            <th scope="col" class="num-col">Est. COGS</th>
+                                            <th scope="col" class="num-col">Est. Payout</th>
+                                            <th scope="col" class="num-col">Est. Profit</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="dailySalesTbody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ==================== TAB 4: SHARK TANK & CFO / EBITDA INTELLIGENCE ==================== -->
+                <section role="tabpanel" id="panel-shark" aria-labelledby="tab-shark" hidden>
+                    <div class="p-4 sm:p-5 space-y-5">
+                        <!-- Pitch Snapshot Banner -->
+                        <div class="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-5 text-white shadow-md">
+                            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                                <div>
+                                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-400/20 text-amber-300 border border-amber-400/30 mb-2">
+                                        <i class="fa-solid fa-crown"></i> Shark Tank India Executive Pitch Sheet
+                                    </span>
+                                    <h2 class="text-lg sm:text-xl font-black tracking-tight">Scale, Unit Economics, EBITDA &amp; Valuation Readiness</h2>
+                                    <p class="text-xs text-slate-300 mt-1">Combines Avira Global Ledger + Sales Register + Member Health with editable Offline Fixed Opex (Rent, Salaries, Ad Spend, Packaging)</p>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button type="button" onclick="applyDatePreset('all')" class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer whitespace-nowrap">
+                                        Analyze Full Company History
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Top 4 Shark Tank Headline KPIs -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                            <article class="kpi-article border-l-4 border-l-indigo-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Annualized Run Rate (ARR)</p>
+                                <p id="stArrRecent" class="text-xl xl:text-2xl font-black text-indigo-700 tabular-nums mt-1">₹0.00</p>
+                                <p id="stArrBreakdown" class="text-[11px] font-semibold text-slate-500 mt-1">Last Completed Mo × 12: —</p>
+                            </article>
+
+                            <article class="kpi-article border-l-4 border-l-emerald-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Product Gross Margin (CM1)</p>
+                                <p id="stCm1Pct" class="text-xl xl:text-2xl font-black text-emerald-700 tabular-nums mt-1">0%</p>
+                                <p id="stCm1PerOrder" class="text-[11px] font-semibold text-slate-500 mt-1">CM1 Profit / Order: —</p>
+                            </article>
+
+                            <article class="kpi-article border-l-4 border-l-blue-600">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">True Adjusted EBITDA (After Opex)</p>
+                                <p id="stTrueEbitda" class="text-xl xl:text-2xl font-black text-slate-900 tabular-nums mt-1">₹0.00</p>
+                                <p id="stTrueEbitdaPct" class="text-[11px] font-semibold text-slate-500 mt-1">EBITDA Margin: 0% • PAT: ₹0.00</p>
+                            </article>
+
+                            <article class="kpi-article border-l-4 border-l-amber-500">
+                                <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Monthly Breakeven Orders</p>
+                                <p id="stBreakevenOrders" class="text-xl xl:text-2xl font-black text-amber-700 tabular-nums mt-1">0 orders/mo</p>
+                                <p id="stValuationRange" class="text-[11px] font-semibold text-slate-500 mt-1">Est. Valuation (1.5x ARR / 10x EBITDA)</p>
+                            </article>
+                        </div>
+
+                        <!-- CFO Fixed Opex Inputs + Waterfall + Live Adjusted EBITDA Statement -->
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                            <!-- Left: CFO Editable Offline Opex Assumptions -->
+                            <div class="wr-card p-4 sm:p-5 space-y-3 bg-slate-50/60">
+                                <div class="flex items-center justify-between">
+                                    <div>
+                                        <h3 class="text-sm font-black text-slate-900">CFO Offline Cost Simulator</h3>
+                                        <p class="text-[11px] font-semibold text-slate-500">Adjust overheads not tracked in portal (auto-saved)</p>
+                                    </div>
+                                    <button type="button" onclick="resetCfoInputs()" class="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer">Reset 0</button>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 text-xs">
+                                    <div>
+                                        <label for="opexSalaries" class="block font-bold text-slate-700 mb-1">Monthly Salaries / Staff (₹/mo)</label>
+                                        <input id="opexSalaries" type="number" min="0" step="1000" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold tabular-nums" oninput="recomputeSharkTankInteractive()">
+                                    </div>
+                                    <div>
+                                        <label for="opexRentOps" class="block font-bold text-slate-700 mb-1">Rent, Warehouse &amp; Utilities (₹/mo)</label>
+                                        <input id="opexRentOps" type="number" min="0" step="1000" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold tabular-nums" oninput="recomputeSharkTankInteractive()">
+                                    </div>
+                                    <div>
+                                        <label for="opexMarketing" class="block font-bold text-slate-700 mb-1">Marketing, Events &amp; Tech (₹/mo)</label>
+                                        <input id="opexMarketing" type="number" min="0" step="1000" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold tabular-nums" oninput="recomputeSharkTankInteractive()">
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label for="opexPerOrderExtra" class="block font-bold text-slate-700 mb-1">Box/Courier Gap (₹/ord)</label>
+                                            <input id="opexPerOrderExtra" type="number" min="0" step="5" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold tabular-nums" oninput="recomputeSharkTankInteractive()">
+                                        </div>
+                                        <div>
+                                            <label for="opexTaxRate" class="block font-bold text-slate-700 mb-1">Corp. Tax Rate (%)</label>
+                                            <input id="opexTaxRate" type="number" min="0" max="50" step="0.5" value="25.17" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold tabular-nums" oninput="recomputeSharkTankInteractive()">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label for="opexDepAmort" class="block font-bold text-slate-700 mb-1">Monthly Depreciation (D&amp;A ₹/mo)</label>
+                                        <input id="opexDepAmort" type="number" min="0" step="500" value="0" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold tabular-nums" oninput="recomputeSharkTankInteractive()">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Middle: Income Statement (P&L) to EBITDA & PAT -->
+                            <div class="wr-card p-4 sm:p-5">
+                                <h3 class="text-sm font-black text-slate-900 mb-1">P&amp;L Statement (Gross → CM1 → EBITDA → PAT)</h3>
+                                <p class="text-[11px] font-semibold text-slate-500 mb-3">Period financials scaled cleanly for selected range</p>
+                                <div class="overflow-x-auto">
+                                    <table class="w-full text-xs border-collapse">
+                                        <tbody id="sharkPnlWaterfallTbody" class="divide-y divide-slate-100"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Right: Per-Order Unit Economics Waterfall Chart -->
+                            <div class="wr-card p-4 sm:p-5 flex flex-col justify-between">
+                                <div>
+                                    <h3 class="text-sm font-black text-slate-900">Per-Order Unit Economics (₹)</h3>
+                                    <p class="text-[11px] font-semibold text-slate-500">Where every ₹ of your <strong id="stUnitAovTitle">AOV</strong> goes</p>
+                                </div>
+                                <div class="relative w-full h-[210px] my-2">
+                                    <canvas id="unitEconomicsChart" aria-label="Unit economics per order breakdown chart"></canvas>
+                                </div>
+                                <div id="unitEconomicsPills" class="grid grid-cols-2 gap-2 text-[11px]"></div>
+                            </div>
+                        </div>
+
+                        <!-- Bottom: Member Retention, Liability & Valuation Benchmarks -->
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                            <div class="wr-card p-4 sm:p-5">
+                                <h3 class="text-sm font-black text-slate-900 mb-3">Customer Base, Repeat Rate &amp; Channel Strength</h3>
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs" id="sharkMemberGrid"></div>
+                            </div>
+
+                            <div class="wr-card p-4 sm:p-5">
+                                <h3 class="text-sm font-black text-slate-900 mb-3">Balance-Sheet Liability &amp; Wallet Economics</h3>
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs" id="sharkLiabilityGrid"></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+
+    <!-- Safe Initial Server Snapshot Serialization -->
+    <script id="initialReportData" type="application/json"><%- JSON.stringify(r).replace(/</g, '\\u003c') %></script>
+
+    <script>
+        let currentReport = {};
+        try {
+            currentReport = JSON.parse(document.getElementById('initialReportData').textContent || '{}');
+        } catch (e) {
+            currentReport = { weeks: [], chronologicalWeeks: [], incomeBreakdown: [], kpis: {}, summary: {}, daily: {}, monthly: {}, sharkTank: {} };
+        }
+
+        let activeExecTab = 'weekly';
+        let currentViewMode = 'detailed';
+        const chartInstances = {};
+        const CHART_PALETTE = ['#4f46e5', '#059669', '#0ea5e9', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6'];
+        const CFO_STORAGE_KEY = 'avira_cfo_opex_assumptions_v1';
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatInr(val, showDashZero = false) {
+            const num = Number(val || 0);
+            if (showDashZero && num === 0) return '—';
+            const absFormatted = new Intl.NumberFormat('en-IN', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            }).format(Math.abs(num));
+            return num < 0 ? `-₹${absFormatted}` : `₹${absFormatted}`;
+        }
+
+        function formatInrCompact(val) {
+            const num = Number(val || 0);
+            const abs = Math.abs(num);
+            const sign = num < 0 ? '-' : '';
+            if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`;
+            if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L`;
+            return formatInr(num);
+        }
+
+        function formatNum(val, showDashZero = false) {
+            const num = Number(val || 0);
+            if (showDashZero && num === 0) return '—';
+            const absFormatted = new Intl.NumberFormat('en-IN', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            }).format(Math.abs(num));
+            return num < 0 ? `-${absFormatted}` : absFormatted;
+        }
+
+        function toLocalIso(dateObj) {
+            const y = dateObj.getFullYear();
+            const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const d = String(dateObj.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function destroyChart(key) {
+            if (chartInstances[key]) {
+                chartInstances[key].destroy();
+                delete chartInstances[key];
+            }
+        }
+
+        /* ==================== ACCESSIBLE TAB SWITCHER ==================== */
+        function selectExecTab(tabName, moveFocus = false) {
+            activeExecTab = tabName;
+            const tabs = Array.from(document.querySelectorAll('#execTablist [role="tab"]'));
+            const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+            tabs.forEach(t => {
+                const isSel = t.dataset.tab === tabName;
+                t.setAttribute('aria-selected', isSel ? 'true' : 'false');
+                t.setAttribute('tabindex', isSel ? '0' : '-1');
+                if (isSel) {
+                    t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    if (moveFocus) t.focus();
+                }
+            });
+
+            panels.forEach(p => {
+                const match = p.id === `panel-${tabName}`;
+                if (match) p.removeAttribute('hidden');
+                else p.setAttribute('hidden', '');
+            });
+
+            requestAnimationFrame(() => renderTabCharts(tabName));
+        }
+
+        (function initTabEvents() {
+            const tablist = document.getElementById('execTablist');
+            if (!tablist) return;
+            const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+
+            tabs.forEach((tab, idx) => {
+                tab.addEventListener('click', () => selectExecTab(tab.dataset.tab, false));
+                tab.addEventListener('keydown', (e) => {
+                    let nextIdx = null;
+                    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+                    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+                    else if (e.key === 'Home') nextIdx = 0;
+                    else if (e.key === 'End') nextIdx = tabs.length - 1;
+                    if (nextIdx !== null) {
+                        e.preventDefault();
+                        selectExecTab(tabs[nextIdx].dataset.tab, true);
+                    }
+                });
+            });
+        })();
+
+        function applyDatePreset(preset) {
+            const today = new Date();
+            const toIso = toLocalIso(today);
+            let fromIso = '';
+
+            if (preset === '4w') {
+                const d = new Date(today);
+                d.setDate(d.getDate() - 28);
+                fromIso = toLocalIso(d);
+            } else if (preset === '13w') {
+                const d = new Date(today);
+                d.setDate(d.getDate() - 91);
+                fromIso = toLocalIso(d);
+            } else if (preset === '6m') {
+                const d = new Date(today);
+                d.setMonth(d.getMonth() - 6);
+                fromIso = toLocalIso(d);
+            } else if (preset === 'ytd') {
+                fromIso = `${today.getFullYear()}-01-01`;
+            } else if (preset === 'all') {
+                fromIso = '2026-06-01';
+            }
+
+            document.getElementById('fromInput').value = fromIso;
+            document.getElementById('toInput').value = toIso;
+
+            document.querySelectorAll('.preset-pill').forEach(btn => {
+                btn.setAttribute('aria-pressed', btn.dataset.preset === preset ? 'true' : 'false');
+            });
+
+            fetchWeeklyReport('live');
+        }
+
+        function setLoadingState(isLoading) {
+            const btn = document.getElementById('btnRefreshLive');
+            const applyBtn = document.getElementById('applyFilterBtn');
+            const icon = document.getElementById('syncSpinnerIcon');
+            if (btn) btn.disabled = isLoading;
+            if (applyBtn) applyBtn.disabled = isLoading;
+            if (icon) {
+                if (isLoading) icon.classList.add('fa-spin');
+                else icon.classList.remove('fa-spin');
+            }
+            if (isLoading) {
+                document.getElementById('syncStatusRegion').textContent = 'Syncing Weekly, Monthly, Daily & EBITDA analytics from Avira Global...';
+            }
+        }
+
+        async function fetchWeeklyReport(mode = 'live') {
+            const fromVal = (document.getElementById('fromInput')?.value || '').trim();
+            const toVal = (document.getElementById('toInput')?.value || '').trim();
+            const params = new URLSearchParams();
+            if (fromVal) params.set('from', fromVal);
+            if (toVal) params.set('to', toVal);
+            params.set('mode', mode);
+
+            setLoadingState(true);
+            try {
+                const res = await fetch(`/admin/api/weekly-report?${params.toString()}`, {
+                    headers: { 'Accept': 'application/json' },
+                    cache: 'no-store'
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) throw new Error(data.msg || 'Failed to load financial report');
+                currentReport = data;
+
+                const cleanUrl = new URL(window.location.href);
+                if (data.range?.from) cleanUrl.searchParams.set('from', data.range.from);
+                if (data.range?.to) cleanUrl.searchParams.set('to', data.range.to);
+                window.history.replaceState({}, '', cleanUrl.toString());
+
+                renderAllSections();
+                document.getElementById('syncStatusRegion').textContent =
+                    `Synced ${data.kpis?.weeksCount || 0} weeks and ${data.daily?.summary?.totalOrders || 0} daily orders (${data.source}).`;
+            } catch (err) {
+                const banner = document.getElementById('reportWarningBanner');
+                const txt = document.getElementById('reportWarningText');
+                banner.classList.remove('hidden');
+                txt.textContent = err.message || 'Unable to sync analytics right now.';
+                document.getElementById('syncStatusRegion').textContent = txt.textContent;
+            } finally {
+                setLoadingState(false);
+            }
+        }
+
+        function setTableViewMode(mode) {
+            currentViewMode = mode === 'compact' ? 'compact' : 'detailed';
+            const btnDet = document.getElementById('btnModeDetailed');
+            const btnComp = document.getElementById('btnModeCompact');
+            if (currentViewMode === 'detailed') {
+                btnDet.className = 'px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-slate-900 shadow-2xs cursor-pointer transition-all';
+                btnComp.className = 'px-3 py-1 rounded-lg text-xs font-extrabold text-slate-600 hover:text-slate-900 cursor-pointer transition-all';
+            } else {
+                btnComp.className = 'px-3 py-1 rounded-lg text-xs font-extrabold bg-white text-slate-900 shadow-2xs cursor-pointer transition-all';
+                btnDet.className = 'px-3 py-1 rounded-lg text-xs font-extrabold text-slate-600 hover:text-slate-900 cursor-pointer transition-all';
+            }
+            renderWeeklyBreakdownTable();
+        }
+
+        function renderAllSections() {
+            renderTopKpisAndHeaders();
+            renderWeeklyTabContent();
+            renderMonthlyTabContent();
+            renderDailyTabContent();
+            renderSharkTankTabContent();
+            renderTabCharts(activeExecTab);
+        }
+
+        function renderTopKpisAndHeaders() {
+            const r = currentReport || {};
+            const k = r.kpis || {};
+            const s = r.summary || {};
+
+            if (r.range?.from && !document.getElementById('fromInput').value) {
+                document.getElementById('fromInput').value = r.range.from;
+            }
+            if (r.range?.to && !document.getElementById('toInput').value) {
+                document.getElementById('toInput').value = r.range.to;
+            }
+            const exportBtn = document.getElementById('btnExportExcel');
+            if (exportBtn) {
+                const q = new URLSearchParams();
+                if (document.getElementById('fromInput').value) q.set('from', document.getElementById('fromInput').value);
+                if (document.getElementById('toInput').value) q.set('to', document.getElementById('toInput').value);
+                exportBtn.href = `/admin/api/weekly-report/export?${q.toString()}`;
+            }
+
+            const badge = document.getElementById('sourceBadge');
+            const badgeTxt = document.getElementById('sourceBadgeText');
+            const syncedLabel = r.syncedAt
+                ? new Date(r.syncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+                : '';
+            if (r.source === 'live') {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border bg-emerald-50 text-emerald-700 border-emerald-200';
+                badgeTxt.textContent = `Live • Avira Global${syncedLabel ? ' (' + syncedLabel + ')' : ''}`;
+            } else {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border bg-amber-50 text-amber-800 border-amber-200';
+                badgeTxt.textContent = `Cached Snapshot${syncedLabel ? ' (' + syncedLabel + ')' : ''}`;
+            }
+
+            const warnBanner = document.getElementById('reportWarningBanner');
+            const warnTxt = document.getElementById('reportWarningText');
+            if (r.warning) {
+                warnBanner.classList.remove('hidden');
+                warnTxt.textContent = r.warning;
+            } else {
+                warnBanner.classList.add('hidden');
+                warnTxt.textContent = '';
+            }
+
+            document.getElementById('kpiTotalBusiness').textContent = formatInr(k.totalBusiness);
+            document.getElementById('kpiWeeksShown').textContent = `${k.weeksCount || 0} week(s) shown`;
+            document.getElementById('kpiTotalIncome').textContent = formatInr(k.totalIncomePaid);
+            document.getElementById('kpiIncomePct').textContent = `Net after deductions (${s.payoutRatioPct || 0}%)`;
+            document.getElementById('kpiTotalCost').textContent = formatInr(k.totalCost);
+            document.getElementById('kpiCostPct').textContent = `Product cost (${s.costRatioPct || 0}%)`;
+            document.getElementById('kpiTotalGst').textContent = formatInr(k.totalGst);
+            document.getElementById('kpiGstPct').textContent = `GST inside business (${s.gstRatioPct || 0}%)`;
+
+            const profitVal = Number(k.netProfit || 0);
+            const profitCard = document.getElementById('kpiProfitCard');
+            const profitEl = document.getElementById('kpiNetProfit');
+            profitEl.textContent = formatInr(profitVal);
+            document.getElementById('kpiMarginVal').textContent = `${s.netMarginPct || 0}%`;
+            profitEl.className = `text-xl xl:text-2xl font-black tabular-nums mt-1 ${profitVal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
+            profitCard.className = `kpi-article border-l-4 ${profitVal >= 0 ? 'border-l-emerald-600 bg-emerald-50/30' : 'border-l-rose-600 bg-rose-50/40'}`;
+        }
+
+        function renderWeeklyTabContent() {
+            const r = currentReport || {};
+            const k = r.kpis || {};
+            const s = r.summary || {};
+
+            document.getElementById('statShippingTotal').textContent = formatInr(s.totalShippingCharge);
+            document.getElementById('statShippingPct').textContent = `${s.shippingRatioPct || 0}% of business`;
+            document.getElementById('statGrossIncome').textContent = formatInr(s.totalGrossIncome);
+            document.getElementById('statDeductionsNote').textContent = `Deducted: ${formatInr(s.totalDeductions)}`;
+            document.getElementById('statTds').textContent = `TDS: ${formatInr(s.totalTds)}`;
+            document.getElementById('statAdminRep').textContent = `Adm: ${formatInr(s.totalAdminCharge)} • Rep: ${formatInr(s.totalRepurchase)}`;
+            document.getElementById('statAvgBiz').textContent = formatInr(s.avgWeeklyBusiness);
+
+            const avgProfEl = document.getElementById('statAvgProfit');
+            avgProfEl.textContent = `Avg Profit: ${formatInr(s.avgWeeklyProfit)}`;
+            avgProfEl.className = `text-[11px] font-bold tabular-nums mt-0.5 ${Number(s.avgWeeklyProfit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
+
+            document.getElementById('statBestProfitVal').textContent = s.bestWeek ? formatInr(s.bestWeek.netProfit) : '—';
+            document.getElementById('statBestProfitDate').textContent = s.bestWeek ? s.bestWeek.dateLabel : '—';
+            document.getElementById('statWinLoss').innerHTML =
+                `<span class="text-emerald-700">${Number(s.profitableWeeksCount || 0)}</span> <span class="text-slate-400">/</span> <span class="text-rose-600">${Number(s.lossWeeksCount || 0)}</span>`;
+            document.getElementById('statWorstWeekNote').textContent = s.worstWeek
+                ? `Low: ${formatInr(s.worstWeek.netProfit)} (${String(s.worstWeek.dateLabel || '').slice(0, 10)})`
+                : '—';
+            document.getElementById('chartWeeksLabel').textContent = `${k.weeksCount || 0} Weeks`;
+
+            const filterSel = document.getElementById('incomeTypeFilter');
+            const prevSelection = filterSel.value || 'ALL';
+            const types = (r.incomeBreakdown || []).map(x => x.incomeType).filter(Boolean);
+            filterSel.innerHTML = `<option value="ALL">All Income Types (${types.length})</option>` +
+                types.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+            filterSel.value = types.includes(prevSelection) ? prevSelection : 'ALL';
+
+            const summaryEl = document.getElementById('incomeSummaryList');
+            const incList = r.incomeBreakdown || [];
+            summaryEl.innerHTML = incList.length === 0
+                ? '<p class="text-xs font-semibold text-slate-400 text-center py-4">No income records.</p>'
+                : incList.map((item, idx) => `
+                    <div class="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-slate-50 border border-slate-100">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:${CHART_PALETTE[idx % CHART_PALETTE.length]}"></span>
+                            <span class="font-bold text-slate-700 truncate">${escapeHtml(item.incomeType)}</span>
+                        </div>
+                        <div class="text-right flex-shrink-0 tabular-nums">
+                            <span class="font-black text-slate-900">${formatInr(item.net)}</span>
+                            <span class="text-[10px] font-bold text-indigo-600 ml-1">${item.shareOfNetPct}%</span>
+                        </div>
+                    </div>
+                `).join('');
+
+            const tbodyInc = document.getElementById('incomeAnalysisTbody');
+            document.getElementById('incomeTypesCountBadge').textContent = `${incList.length} income stream(s)`;
+            tbodyInc.innerHTML = !incList.length
+                ? '<tr><td colspan="8" class="py-6 text-center text-slate-400 font-semibold">No income breakdown rows available.</td></tr>'
+                : incList.map((item, idx) => `
+                    <tr class="hover:bg-blue-50/50 transition-colors">
+                        <td class="py-2.5 px-3 font-extrabold text-slate-800">
+                            <span class="inline-block w-2 h-2 rounded-full mr-2" style="background:${CHART_PALETTE[idx % CHART_PALETTE.length]}"></span>
+                            ${escapeHtml(item.incomeType)}
+                        </td>
+                        <td class="py-2.5 px-3 text-right tabular-nums font-bold text-slate-600">${item.weeksCount}</td>
+                        <td class="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-700">${formatInr(item.gross)}</td>
+                        <td class="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-600">${formatInr(item.tds)}</td>
+                        <td class="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-600">${formatInr(item.admin)}</td>
+                        <td class="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-600">${formatInr(item.repurchase)}</td>
+                        <td class="py-2.5 px-3 text-right tabular-nums font-black text-emerald-700">${formatInr(item.net)}</td>
+                        <td class="py-2.5 px-3 text-right tabular-nums">
+                            <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200">${item.shareOfNetPct}%</span>
+                        </td>
+                    </tr>
+                `).join('');
+
+            renderWeeklyBreakdownTable();
+        }
+
+        function renderWeeklyBreakdownTable() {
+            const thead = document.getElementById('weeklyTableThead');
+            const tbody = document.getElementById('weeklyTableTbody');
+            const tfoot = document.getElementById('weeklyTableTfoot');
+            const statusEl = document.getElementById('filteredRowStatus');
+
+            const selectedType = (document.getElementById('incomeTypeFilter')?.value || 'ALL').trim();
+            const weeks = currentReport.weeks || [];
+            const k = currentReport.kpis || {};
+            const s = currentReport.summary || {};
+
+            if (currentViewMode === 'compact') {
+                thead.innerHTML = `
+                    <tr>
+                        <th scope="col">Date Range</th>
+                        <th scope="col" class="num-col">Business</th>
+                        <th scope="col" class="num-col">WoW Δ</th>
+                        <th scope="col" class="num-col">Income</th>
+                        <th scope="col" class="num-col">Payout %</th>
+                        <th scope="col" class="num-col">Cost</th>
+                        <th scope="col" class="num-col">GST</th>
+                        <th scope="col" class="num-col">Shipping</th>
+                        <th scope="col" class="num-col">Net Profit</th>
+                        <th scope="col" class="num-col">Margin %</th>
+                        <th scope="col">Income Streams</th>
+                    </tr>
+                `;
+
+                const filteredWeeks = selectedType === 'ALL'
+                    ? weeks
+                    : weeks.filter(w => (w.incomes || []).some(i => i.incomeType === selectedType));
+
+                if (statusEl) statusEl.textContent = `Showing ${filteredWeeks.length} of ${weeks.length} weeks`;
+                if (filteredWeeks.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="11" class="py-8 text-center text-slate-400 font-bold">No weeks match filter.</td></tr>';
+                    tfoot.innerHTML = '';
+                    return;
+                }
+
+                tbody.innerHTML = filteredWeeks.map((w, idx) => {
+                    const bandClass = idx % 2 === 0 ? 'week-band-even' : 'week-band-odd';
+                    const wowHtml = w.businessDeltaPct === null || w.businessDeltaPct === undefined
+                        ? '<span class="text-slate-400">—</span>'
+                        : `<span class="font-extrabold ${w.businessDeltaPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${w.businessDeltaPct >= 0 ? '+' : ''}${w.businessDeltaPct}%</span>`;
+                    const profitClass = w.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700';
+                    const tags = (w.incomes || []).map(inc => {
+                        const code = escapeHtml(inc.incomeType.split(' ')[0] || inc.incomeType);
+                        return `<span class="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold mr-1">${code}</span>`;
+                    }).join('');
+
+                    return `
+                        <tr class="${bandClass} week-start-row">
+                            <th scope="row" class="week-date-cell sticky-first-col">${escapeHtml(w.dateLabel)}</th>
+                            <td class="num-cell" data-label="Business">${formatNum(w.totalBusiness)}</td>
+                            <td class="num-cell" data-label="WoW Δ">${wowHtml}</td>
+                            <td class="num-cell text-indigo-700" data-label="Income">${formatNum(w.totalIncome)}</td>
+                            <td class="num-cell text-slate-600" data-label="Payout %">${w.payoutRatioPct ?? 0}%</td>
+                            <td class="num-cell" data-label="Cost">${formatNum(w.totalCost)}</td>
+                            <td class="num-cell" data-label="GST">${formatNum(w.gst)}</td>
+                            <td class="num-cell text-slate-600" data-label="Shipping">${formatNum(w.shippingCharge, true)}</td>
+                            <td class="num-cell font-black ${profitClass}" data-label="Net Profit">${formatNum(w.netProfit)}</td>
+                            <td class="num-cell font-extrabold ${profitClass}" data-label="Margin %">${w.profitMarginPct ?? 0}%</td>
+                            <td data-label="Streams">${tags || '—'}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                tfoot.innerHTML = `
+                    <tr>
+                        <th scope="row" class="text-left">TOTAL (${k.weeksCount || 0} Wks)</th>
+                        <td class="num-cell">${formatInr(k.totalBusiness)}</td>
+                        <td class="num-cell">—</td>
+                        <td class="num-cell text-indigo-700">${formatInr(k.totalIncomePaid)}</td>
+                        <td class="num-cell">${s.payoutRatioPct || 0}%</td>
+                        <td class="num-cell">${formatInr(k.totalCost)}</td>
+                        <td class="num-cell">${formatInr(k.totalGst)}</td>
+                        <td class="num-cell">${formatInr(s.totalShippingCharge)}</td>
+                        <td class="num-cell ${(k.netProfit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${formatInr(k.netProfit)}</td>
+                        <td class="num-cell">${s.netMarginPct || 0}%</td>
+                        <td></td>
+                    </tr>
+                `;
+                return;
+            }
+
+            thead.innerHTML = `
+                <tr>
+                    <th scope="col" class="num-col">Business</th>
+                    <th scope="col" class="num-col">Income</th>
+                    <th scope="col" class="num-col">Cost</th>
+                    <th scope="col" class="num-col">GST</th>
+                    <th scope="col" class="num-col">Shipping</th>
+                    <th scope="col" class="num-col">Net Profit</th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Income Type</th>
+                    <th scope="col" class="num-col">Gross</th>
+                    <th scope="col" class="num-col">TDS</th>
+                    <th scope="col" class="num-col">Admin</th>
+                    <th scope="col" class="num-col">Repurch.</th>
+                    <th scope="col" class="num-col">Net</th>
+                </tr>
+            `;
+
+            const rowsHtml = [];
+            let visibleWeeks = 0;
+
+            weeks.forEach((w, weekIdx) => {
+                const incomes = (w.incomes || []).filter(inc => selectedType === 'ALL' || inc.incomeType === selectedType);
+                if (incomes.length === 0 && selectedType !== 'ALL') return;
+                visibleWeeks++;
+
+                const bandClass = weekIdx % 2 === 0 ? 'week-band-even' : 'week-band-odd';
+                const rowList = incomes.length > 0 ? incomes : [{ incomeType: '—', gross: 0, tds: 0, admin: 0, repurchase: 0, net: 0 }];
+                const span = rowList.length;
+                const profitClass = w.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700';
+                const marginChip = `<span class="block text-[10px] font-bold ${profitClass}">${w.profitMarginPct ?? 0}% margin</span>`;
+
+                rowList.forEach((inc, rIdx) => {
+                    if (rIdx === 0) {
+                        rowsHtml.push(`
+                            <tr class="${bandClass} week-start-row">
+                                <td rowspan="${span}" class="num-cell span-metric-cell font-extrabold text-slate-900" data-label="Business">${formatNum(w.totalBusiness)}</td>
+                                <td rowspan="${span}" class="num-cell span-metric-cell text-indigo-700" data-label="Income">${formatNum(w.totalIncome)}</td>
+                                <td rowspan="${span}" class="num-cell span-metric-cell" data-label="Cost">${formatNum(w.totalCost)}</td>
+                                <td rowspan="${span}" class="num-cell span-metric-cell" data-label="GST">${formatNum(w.gst)}</td>
+                                <td rowspan="${span}" class="num-cell span-metric-cell text-slate-600" data-label="Shipping">${formatNum(w.shippingCharge, true)}</td>
+                                <td rowspan="${span}" class="num-cell span-metric-cell font-black ${profitClass}" data-label="Net Profit">${formatNum(w.netProfit)}</td>
+                                <th scope="row" rowspan="${span}" class="week-date-cell span-metric-cell">${escapeHtml(w.dateLabel)}${marginChip}</th>
+                                <td class="font-bold text-slate-800" data-label="Income Type">${escapeHtml(inc.incomeType)}</td>
+                                <td class="num-cell" data-label="Gross">${formatNum(inc.gross)}</td>
+                                <td class="num-cell text-slate-600" data-label="TDS">${formatNum(inc.tds)}</td>
+                                <td class="num-cell text-slate-600" data-label="Admin">${formatNum(inc.admin)}</td>
+                                <td class="num-cell text-slate-600" data-label="Repurchase">${formatNum(inc.repurchase)}</td>
+                                <td class="num-cell font-extrabold text-emerald-700" data-label="Net">${formatNum(inc.net)}</td>
+                            </tr>
+                        `);
+                    } else {
+                        rowsHtml.push(`
+                            <tr class="${bandClass}">
+                                <td class="font-bold text-slate-800" data-label="Income Type">
+                                    <span>${escapeHtml(inc.incomeType)}</span>
+                                    <span class="mobile-sub-badge ml-2 text-[10px] font-semibold text-slate-400">(${escapeHtml(w.dateLabel.slice(0, 10))})</span>
+                                </td>
+                                <td class="num-cell" data-label="Gross">${formatNum(inc.gross)}</td>
+                                <td class="num-cell text-slate-600" data-label="TDS">${formatNum(inc.tds)}</td>
+                                <td class="num-cell text-slate-600" data-label="Admin">${formatNum(inc.admin)}</td>
+                                <td class="num-cell text-slate-600" data-label="Repurchase">${formatNum(inc.repurchase)}</td>
+                                <td class="num-cell font-extrabold text-emerald-700" data-label="Net">${formatNum(inc.net)}</td>
+                            </tr>
+                        `);
+                    }
+                });
+            });
+
+            if (statusEl) statusEl.textContent = `Showing ${visibleWeeks} week(s)${selectedType !== 'ALL' ? ' • ' + selectedType : ''}`;
+            if (rowsHtml.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="13" class="py-8 text-center text-slate-400 font-bold">No rows found.</td></tr>';
+                tfoot.innerHTML = '';
+                return;
+            }
+
+            tbody.innerHTML = rowsHtml.join('');
+            tfoot.innerHTML = `
+                <tr>
+                    <td class="num-cell">${formatInr(k.totalBusiness)}</td>
+                    <td class="num-cell text-indigo-700">${formatInr(k.totalIncomePaid)}</td>
+                    <td class="num-cell">${formatInr(k.totalCost)}</td>
+                    <td class="num-cell">${formatInr(k.totalGst)}</td>
+                    <td class="num-cell">${formatInr(s.totalShippingCharge)}</td>
+                    <td class="num-cell ${(k.netProfit || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${formatInr(k.netProfit)}</td>
+                    <th scope="row" class="text-left">TOTAL (${k.weeksCount || 0} Wks)</th>
+                    <td class="font-extrabold">ALL STREAMS</td>
+                    <td class="num-cell">${formatInr(s.totalGrossIncome)}</td>
+                    <td class="num-cell">${formatInr(s.totalTds)}</td>
+                    <td class="num-cell">${formatInr(s.totalAdminCharge)}</td>
+                    <td class="num-cell">${formatInr(s.totalRepurchase)}</td>
+                    <td class="num-cell text-emerald-700">${formatInr(k.totalIncomePaid)}</td>
+                </tr>
+            `;
+        }
+
+        /* ==================== TAB 2: MONTHLY P&L CONTENT ==================== */
+        function renderMonthlyTabContent() {
+            const mon = currentReport.monthly || {};
+            const ms = mon.summary || {};
+            const rowsAsc = mon.seriesAsc || [];
+            const rowsDesc = mon.seriesDesc || [];
+
+            const completedMonths = rowsAsc.filter(m => !m.isPartialMonth && !m.isCurrentMtd);
+            const avgRev = completedMonths.length > 0
+                ? completedMonths.reduce((a, x) => a + x.netCollected, 0) / completedMonths.length
+                : (rowsAsc.length > 0 ? rowsAsc.reduce((a, x) => a + x.netCollected, 0) / rowsAsc.length : 0);
+
+            document.getElementById('monAvgRev').textContent = formatInr(avgRev);
+            document.getElementById('monCountNote').textContent = `${rowsAsc.length} month(s) (${completedMonths.length} full)`;
+
+            const lfm = ms.latestFullMonth;
+            document.getElementById('monLatestFullVal').textContent = lfm ? formatInr(lfm.netCollected) : '—';
+            document.getElementById('monLatestFullLabel').textContent = lfm
+                ? `${lfm.monthLabel} • ${lfm.invoices} orders (${lfm.ebitdaMarginOnTaxablePct}% EBITDA)`
+                : 'No completed month in range';
+
+            const mtd = ms.mtdMonth;
+            document.getElementById('monMtdProjected').textContent = mtd ? formatInr(mtd.projectedFullMonthNet) : (lfm ? formatInr(lfm.netCollected) : '—');
+            document.getElementById('monMtdActual').textContent = mtd
+                ? `${mtd.monthLabel} actual (${mtd.elapsedDaysInMonth}d): ${formatInr(mtd.netCollected)}`
+                : 'Month completed';
+
+            const cmgrEl = document.getElementById('monCmgr');
+            cmgrEl.textContent = `${ms.cmgrPct >= 0 ? '+' : ''}${ms.cmgrPct || 0}% / mo`;
+            cmgrEl.className = `text-xl font-black tabular-nums mt-1 ${(ms.cmgrPct || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
+            const overallCm1Pct = ms.totalTaxableRevenue > 0 ? ((ms.totalGrossProfitCm1 / ms.totalTaxableRevenue) * 100).toFixed(2) : '0.00';
+            document.getElementById('monGrossMarginAvg').textContent = `Overall CM1 Margin: ${overallCm1Pct}%`;
+
+            const tbody = document.getElementById('monthlyPnlTbody');
+            const tfoot = document.getElementById('monthlyPnlTfoot');
+
+            if (!rowsDesc.length) {
+                tbody.innerHTML = '<tr><td colspan="14" class="py-8 text-center text-slate-400 font-bold">No monthly sales register data for selected dates.</td></tr>';
+                tfoot.innerHTML = '';
+                return;
+            }
+
+            tbody.innerHTML = rowsDesc.map((m, idx) => {
+                const band = idx % 2 === 0 ? 'week-band-even' : 'week-band-odd';
+                const tag = m.isCurrentMtd
+                    ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-black">MTD ${m.elapsedDaysInMonth}d</span>`
+                    : (m.isPartialMonth ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-black">Partial</span>` : '');
+                const momHtml = m.momGrowthPct === null
+                    ? '<span class="text-slate-400">—</span>'
+                    : `<span class="font-extrabold ${m.momGrowthPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${m.momGrowthPct >= 0 ? '+' : ''}${m.momGrowthPct}%</span>`;
+                const ebCls = m.preOpexEbitda >= 0 ? 'text-emerald-700' : 'text-rose-700';
+
+                return `
+                    <tr class="${band}">
+                        <th scope="row" class="week-date-cell sticky-first-col">${escapeHtml(m.monthLabel)}${tag}</th>
+                        <td class="num-cell" data-label="Orders">${m.invoices}</td>
+                        <td class="num-cell text-slate-600" data-label="Buyers">${m.uniqueBuyers}</td>
+                        <td class="num-cell font-black text-slate-900" data-label="Net Collected">${formatNum(m.netCollected)}</td>
+                        <td class="num-cell" data-label="MoM %">${momHtml}</td>
+                        <td class="num-cell text-slate-700" data-label="AOV">${formatNum(m.aov)}</td>
+                        <td class="num-cell" data-label="Taxable (Ex-GST)">${formatNum(m.taxableRevenue)}</td>
+                        <td class="num-cell text-slate-600" data-label="GST">${formatNum(m.totalGst)}</td>
+                        <td class="num-cell text-amber-700" data-label="COGS">${formatNum(m.cogs)}</td>
+                        <td class="num-cell text-indigo-700 font-bold" data-label="CM1 Profit">${formatNum(m.grossProfitCm1)}</td>
+                        <td class="num-cell text-indigo-700" data-label="CM1 %">${m.grossMarginPct}%</td>
+                        <td class="num-cell text-slate-700" data-label="Commissions">${formatNum(m.commissionPayout)}</td>
+                        <td class="num-cell font-black ${ebCls}" data-label="Pre-Opex EBITDA">${formatNum(m.preOpexEbitda)}</td>
+                        <td class="num-cell font-extrabold ${ebCls}" data-label="EBITDA %">${m.ebitdaMarginOnTaxablePct}%</td>
+                    </tr>
+                `;
+            }).join('');
+
+            const totNet = rowsAsc.reduce((a, x) => a + x.netCollected, 0);
+            const totGst = rowsAsc.reduce((a, x) => a + x.totalGst, 0);
+            const totEbPct = ms.totalTaxableRevenue > 0 ? ((ms.totalPreOpexEbitda / ms.totalTaxableRevenue) * 100).toFixed(2) : '0.00';
+
+            tfoot.innerHTML = `
+                <tr>
+                    <th scope="row" class="text-left">TOTAL (${ms.monthsCount || 0} Mos)</th>
+                    <td class="num-cell">${ms.totalInvoices || 0}</td>
+                    <td class="num-cell">—</td>
+                    <td class="num-cell">${formatInr(totNet)}</td>
+                    <td class="num-cell">—</td>
+                    <td class="num-cell">${ms.totalInvoices ? formatInr(totNet / ms.totalInvoices) : '—'}</td>
+                    <td class="num-cell">${formatInr(ms.totalTaxableRevenue)}</td>
+                    <td class="num-cell">${formatInr(totGst)}</td>
+                    <td class="num-cell text-amber-800">${formatInr(ms.totalCogs)}</td>
+                    <td class="num-cell text-indigo-700">${formatInr(ms.totalGrossProfitCm1)}</td>
+                    <td class="num-cell text-indigo-700">${overallCm1Pct}%</td>
+                    <td class="num-cell">${formatInr(ms.totalCommissionPayout)}</td>
+                    <td class="num-cell ${(ms.totalPreOpexEbitda || 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${formatInr(ms.totalPreOpexEbitda)}</td>
+                    <td class="num-cell">${totEbPct}%</td>
+                </tr>
+            `;
+        }
+
+        /* ==================== TAB 3: DAILY ANALYSIS CONTENT ==================== */
+        function renderDailyTabContent() {
+            const d = currentReport.daily || {};
+            const ds = d.summary || {};
+            const rowsDesc = d.seriesDesc || [];
+
+            document.getElementById('dayAvgRev').textContent = formatInr(ds.avgDailyRevenue);
+            document.getElementById('dayActiveCount').textContent = `Across ${ds.activeDaysCount || 0} active day(s)`;
+            document.getElementById('dayAvgOrders').textContent = `${ds.avgDailyOrders || 0}`;
+            document.getElementById('dayTotalOrders').textContent = `${ds.totalOrders || 0} orders • ${ds.uniqueBuyers || 0} unique buyers`;
+            document.getElementById('dayAov').textContent = formatInr(ds.overallAov);
+            document.getElementById('dayRepeatMix').textContent = `${ds.activationOrders || 0} Activ. / ${ds.repurchaseOrders || 0} Rep. (${ds.repeatOrderSharePct || 0}%)`;
+            document.getElementById('dayBestRev').textContent = ds.bestDay ? formatInr(ds.bestDay.netAmount) : '—';
+            document.getElementById('dayBestDate').textContent = ds.bestDay ? `${ds.bestDay.dateLabel} (${ds.bestDay.orders} orders)` : '—';
+
+            const delivRate = (100 - Number(ds.reversalRatePct || 0)).toFixed(2);
+            document.getElementById('dayDeliveryRate').textContent = `${delivRate}%`;
+            document.getElementById('dayReversalNote').textContent = `${ds.reversedOrders || 0} reversed (${formatInr(ds.reversedValue)})`;
+
+            const stBody = document.getElementById('stateBreakdownTbody');
+            const states = d.stateBreakdown || [];
+            stBody.innerHTML = states.length === 0
+                ? '<tr><td colspan="4" class="py-5 text-center text-slate-400">No state data.</td></tr>'
+                : states.map(st => `
+                    <tr class="hover:bg-blue-50/40">
+                        <td class="py-2 px-3 font-bold text-slate-800">${escapeHtml(st.state)}</td>
+                        <td class="py-2 px-3 text-right tabular-nums text-slate-600 font-semibold">${st.orders}</td>
+                        <td class="py-2 px-3 text-right tabular-nums font-extrabold text-slate-900">${formatInr(st.netAmount)}</td>
+                        <td class="py-2 px-3 text-right tabular-nums text-indigo-600 font-bold">${st.sharePct}%</td>
+                    </tr>
+                `).join('');
+
+            const statuses = d.statusBreakdown || [];
+            document.getElementById('statusBadgesGrid').innerHTML = statuses.map(s => {
+                const cls = s.status === 'DELIVERED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : (s.status === 'REVERSED' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-blue-50 text-blue-700 border-blue-200');
+                return `<span class="px-2.5 py-1 rounded-lg border text-xs font-extrabold ${cls}">${escapeHtml(s.status)}: ${s.count} (${s.pct}%)</span>`;
+            }).join('');
+
+            document.getElementById('dailyTypeSplitVal').textContent =
+                `Activation: ${ds.activationOrders || 0} | Repurchase: ${ds.repurchaseOrders || 0}`;
+            document.getElementById('dailySupplySplitVal').textContent =
+                `Inter-State: ${ds.interOrders || 0} | Intra-State: ${ds.intraOrders || 0}`;
+
+            const tbody = document.getElementById('dailySalesTbody');
+            tbody.innerHTML = rowsDesc.length === 0
+                ? '<tr><td colspan="14" class="py-8 text-center text-slate-400 font-bold">No daily sales records for selected date range.</td></tr>'
+                : rowsDesc.map((day, idx) => {
+                    const band = idx % 2 === 0 ? 'week-band-even' : 'week-band-odd';
+                    const pCls = day.estPreOpexEbitda >= 0 ? 'text-emerald-700' : 'text-rose-700';
+                    return `
+                        <tr class="${band}">
+                            <th scope="row" class="week-date-cell sticky-first-col">${escapeHtml(day.dateLabel)}</th>
+                            <td class="font-bold text-slate-500" data-label="Day">${escapeHtml(day.weekday)}</td>
+                            <td class="num-cell font-extrabold" data-label="Orders">${day.orders}</td>
+                            <td class="num-cell text-slate-600" data-label="Buyers">${day.uniqueBuyers}</td>
+                            <td class="num-cell text-slate-600" data-label="Act/Rep">${day.activationOrders} / ${day.repurchaseOrders}</td>
+                            <td class="num-cell font-black text-slate-900" data-label="Net Collected">${formatNum(day.netAmount)}</td>
+                            <td class="num-cell" data-label="Taxable">${formatNum(day.taxableRevenue)}</td>
+                            <td class="num-cell text-slate-600" data-label="GST">${formatNum(day.totalGst)}</td>
+                            <td class="num-cell text-slate-600" data-label="Shipping">${formatNum(day.shippingCharged, true)}</td>
+                            <td class="num-cell text-indigo-700" data-label="AOV">${formatNum(day.aov)}</td>
+                            <td class="num-cell text-slate-600" data-label="7-Day Avg">${formatNum(day.ma7Revenue)}</td>
+                            <td class="num-cell text-amber-700" data-label="Est. COGS">${formatNum(day.estCogs)}</td>
+                            <td class="num-cell" data-label="Est. Payout">${formatNum(day.estCommission)}</td>
+                            <td class="num-cell font-black ${pCls}" data-label="Est. Profit">${formatNum(day.estPreOpexEbitda)}</td>
+                        </tr>
+                    `;
+                }).join('');
+        }
+
+        /* ==================== TAB 4: SHARK TANK & CFO INTERACTIVE SIMULATOR ==================== */
+        function loadSavedCfoInputs() {
+            try {
+                const raw = localStorage.getItem(CFO_STORAGE_KEY);
+                if (!raw) return;
+                const saved = JSON.parse(raw);
+                ['opexSalaries', 'opexRentOps', 'opexMarketing', 'opexPerOrderExtra', 'opexTaxRate', 'opexDepAmort'].forEach(id => {
+                    if (saved[id] !== undefined && document.getElementById(id)) {
+                        document.getElementById(id).value = saved[id];
+                    }
+                });
+            } catch (e) {}
+        }
+
+        function resetCfoInputs() {
+            document.getElementById('opexSalaries').value = 0;
+            document.getElementById('opexRentOps').value = 0;
+            document.getElementById('opexMarketing').value = 0;
+            document.getElementById('opexPerOrderExtra').value = 0;
+            document.getElementById('opexTaxRate').value = 25.17;
+            document.getElementById('opexDepAmort').value = 0;
+            recomputeSharkTankInteractive();
+        }
+
+        function renderSharkTankTabContent() {
+            const st = currentReport.sharkTank || {};
+            const rr = st.runRates || {};
+            const ue = st.unitEconomics || {};
+            const ch = st.customerHealth || {};
+
+            document.getElementById('stArrRecent').textContent = formatInrCompact(rr.arrFromRecent4Weeks || rr.arrGross || 0);
+            document.getElementById('stArrBreakdown').textContent =
+                `Full Month (${rr.latestMonthLabel || 'Latest'}) × 12: ${formatInrCompact(rr.arrGross || 0)}${rr.mtdLabel ? ' • ' + rr.mtdLabel + ' Pace: ' + formatInrCompact((rr.mtdProjectedFullMonth || 0) * 12) : ''}`;
+
+            document.getElementById('stCm1Pct').textContent = `${ue.grossMarginCm1Pct || 0}%`;
+            document.getElementById('stCm1PerOrder').textContent =
+                `CM1 / Order: ${formatInr(ue.cm1PerOrder)} | CM2 Pre-Opex: ${formatInr(ue.cm2PreOpexEbitdaPerOrder)}`;
+
+            document.getElementById('stUnitAovTitle').textContent = formatInr(ue.aovInclGst);
+
+            const pillsEl = document.getElementById('unitEconomicsPills');
+            pillsEl.innerHTML = [
+                ['AOV (Incl. GST)', formatInr(ue.aovInclGst), 'text-slate-900'],
+                ['Net Rev (Ex-GST)', formatInr(ue.netRevenueExGstPerOrder), 'text-indigo-700'],
+                ['Product COGS', `-${formatInr(ue.cogsPerOrder)}`, 'text-amber-700'],
+                ['Gross Profit CM1', `${formatInr(ue.cm1PerOrder)} (${ue.grossMarginCm1Pct || 0}%)`, 'text-emerald-700'],
+                ['MLM Commission', `-${formatInr(ue.commissionPerOrder)}`, 'text-rose-700'],
+                ['Pre-Opex CM2/Ord', formatInr(ue.cm2PreOpexEbitdaPerOrder), ue.cm2PreOpexEbitdaPerOrder >= 0 ? 'text-emerald-700' : 'text-rose-700']
+            ].map(([lbl, val, cls]) => `
+                <div class="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                    <span class="block text-[10px] font-bold text-slate-400 uppercase">${lbl}</span>
+                    <strong class="tabular-nums ${cls}">${val}</strong>
+                </div>
+            `).join('');
+
+            document.getElementById('sharkMemberGrid').innerHTML = [
+                ['Total Members', (ch.totalMembers || 0).toLocaleString('en-IN'), `${ch.joinedThisMonth || 0} joined this month`],
+                ['Active Paying Base', `${ch.activeMembers || 0} (${ch.activeMemberPct || 0}%)`, `${ch.joinedToday || 0} joined today`],
+                ['Orders / Unique Buyer', `${ch.ordersPerBuyer || 0}x`, `${ch.uniqueBuyersInPeriod || 0} buyers in period`],
+                ['Repurchase Share', `${ch.repeatOrderSharePct || 0}%`, `${ch.repurchaseOrders || 0} repeat / ${ch.activationOrders || 0} new`],
+                ['Delivery Completion', `${ch.deliverySuccessPct || 100}%`, `${ch.reversalRatePct || 0}% reversal rate`],
+                ['Daily Run Rate', formatInr(rr.dailyRunRate), `${rr.avgOrdersPerDay || 0} orders / active day`]
+            ].map(([title, val, sub]) => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p class="text-[10px] font-extrabold uppercase text-slate-400">${title}</p>
+                    <p class="text-base font-black text-slate-900 tabular-nums mt-0.5">${val}</p>
+                    <p class="text-[11px] font-semibold text-slate-500 mt-0.5">${sub}</p>
+                </div>
+            `).join('');
+
+            const pnl = st.pnl || {};
+            document.getElementById('sharkLiabilityGrid').innerHTML = [
+                ['Member Wallet Liability', formatInr(ch.walletLiability), `Earning ₹${formatNum(ch.earningWallet)} • Fund ₹${formatNum(ch.fundWallet)}`],
+                ['Income Credited (Lifetime)', formatInr(ch.incomeCreditedTotal), `${formatInr(ch.incomeCreditedThisMonth)} this month`],
+                ['Cash Paid Out to Date', formatInr(ch.paidOutToDate), `Pending Queue: ${formatInr(ch.payoutsPending)}`],
+                ['Admin Fee Retained (Period)', formatInr(pnl.adminFeeRetained), `8% platform deduction kept`],
+                ['Repurchase Pool (Period)', formatInr(pnl.repurchaseRetained), `Recycled into future product orders`],
+                ['TDS Deducted (Period)', formatInr(pnl.tdsCollected), `Deposited compliance tax`]
+            ].map(([title, val, sub]) => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p class="text-[10px] font-extrabold uppercase text-slate-400">${title}</p>
+                    <p class="text-base font-black text-slate-900 tabular-nums mt-0.5">${val}</p>
+                    <p class="text-[11px] font-semibold text-slate-500 mt-0.5">${sub}</p>
+                </div>
+            `).join('');
+
+            recomputeSharkTankInteractive();
+        }
+
+        function recomputeSharkTankInteractive() {
+            const st = currentReport.sharkTank || {};
+            const pnl = st.pnl || {};
+            const ue = st.unitEconomics || {};
+            const periodMonths = Math.max(0.25, Number(st.periodMonthsExactApprox || 1));
+            const totalOrders = Math.max(0, Number(pnl.totalOrders || 0));
+
+            const salaries = Number(document.getElementById('opexSalaries')?.value || 0);
+            const rentOps = Number(document.getElementById('opexRentOps')?.value || 0);
+            const marketing = Number(document.getElementById('opexMarketing')?.value || 0);
+            const perOrderExtra = Number(document.getElementById('opexPerOrderExtra')?.value || 0);
+            const taxRate = Math.max(0, Number(document.getElementById('opexTaxRate')?.value || 0));
+            const depAmort = Number(document.getElementById('opexDepAmort')?.value || 0);
+
+            try {
+                localStorage.setItem(CFO_STORAGE_KEY, JSON.stringify({
+                    opexSalaries: salaries,
+                    opexRentOps: rentOps,
+                    opexMarketing: marketing,
+                    opexPerOrderExtra: perOrderExtra,
+                    opexTaxRate: taxRate,
+                    opexDepAmort: depAmort
+                }));
+            } catch (e) {}
+
+            const monthlyFixedOpex = salaries + rentOps + marketing;
+            const periodFixedOpex = monthlyFixedOpex * periodMonths;
+            const periodPackagingVarCost = totalOrders * perOrderExtra;
+            const preOpexEbitda = Number(pnl.preOpexEbitda || 0);
+            const trueAdjustedEbitda = preOpexEbitda - periodFixedOpex - periodPackagingVarCost;
+            const periodDa = depAmort * periodMonths;
+            const ebit = trueAdjustedEbitda - periodDa;
+            const taxAmount = ebit > 0 ? ebit * (taxRate / 100) : 0;
+            const pat = ebit - taxAmount;
+
+            const netRevExGst = Number(pnl.netRevenueExGst || 0);
+            const trueEbitdaPct = netRevExGst > 0 ? ((trueAdjustedEbitda / netRevExGst) * 100).toFixed(2) : '0.00';
+            const patPct = netRevExGst > 0 ? ((pat / netRevExGst) * 100).toFixed(2) : '0.00';
+
+            const ebitdaEl = document.getElementById('stTrueEbitda');
+            ebitdaEl.textContent = formatInr(trueAdjustedEbitda);
+            ebitdaEl.className = `text-xl xl:text-2xl font-black tabular-nums mt-1 ${trueAdjustedEbitda >= 0 ? 'text-emerald-700' : 'text-rose-700'}`;
+            document.getElementById('stTrueEbitdaPct').textContent = `EBITDA Margin (Ex-GST): ${trueEbitdaPct}% • PAT: ${formatInrCompact(pat)}`;
+
+            const netCm2PerOrder = Number(ue.cm2PreOpexEbitdaPerOrder || 0) - perOrderExtra;
+            const breakevenEl = document.getElementById('stBreakevenOrders');
+            if (monthlyFixedOpex <= 0) {
+                breakevenEl.textContent = 'Set Fixed Opex → 0+';
+            } else if (netCm2PerOrder > 0) {
+                breakevenEl.textContent = `${Math.ceil(monthlyFixedOpex / netCm2PerOrder).toLocaleString('en-IN')} orders/mo`;
+            } else {
+                breakevenEl.textContent = 'Negative CM2/order';
+            }
+
+            const annualizedTrueEbitda = (trueAdjustedEbitda / periodMonths) * 12;
+            const arrExGst = Number(st.runRates?.arrExGst || 0);
+            const revValLow = formatInrCompact(arrExGst * 1.0);
+            const revValHigh = formatInrCompact(arrExGst * 2.0);
+            const ebVal10x = annualizedTrueEbitda > 0 ? formatInrCompact(annualizedTrueEbitda * 10) : 'Profit needed';
+            document.getElementById('stValuationRange').textContent = `1–2× ARR: ${revValLow}–${revValHigh} | 10× EBITDA: ${ebVal10x}`;
+
+            const rows = [
+                ['Gross Sales (Incl. GST + Ship)', formatInr(pnl.grossMerchandiseSales), 'font-bold text-slate-900', '100%'],
+                ['Less: Total GST', `-${formatInr(pnl.gstTotal)}`, 'text-slate-600', ''],
+                ['= Net Revenue (Ex-GST Taxable)', formatInr(netRevExGst), 'font-black text-indigo-800 bg-indigo-50/40', '100% base'],
+                ['Less: Product COGS', `-${formatInr(pnl.cogs)}`, 'text-amber-700', ''],
+                ['= Gross Profit (CM1)', formatInr(pnl.grossProfitCm1), 'font-black text-emerald-700 bg-emerald-50/40', `${pnl.grossMarginCm1Pct || 0}%`],
+                ['Less: MLM Commission Paid', `-${formatInr(pnl.netCommissionPaid)}`, 'text-rose-700', ''],
+                ['= Pre-Opex Operating EBITDA (CM2)', formatInr(preOpexEbitda), 'font-black text-slate-900 bg-slate-100', `${pnl.ebitdaMarginOnExGstPct || 0}%`],
+                [`Less: Packaging/Courier Gap (${totalOrders} × ₹${perOrderExtra})`, `-${formatInr(periodPackagingVarCost)}`, 'text-slate-600', ''],
+                [`Less: Fixed Opex (${periodMonths.toFixed(1)} mos × ${formatInrCompact(monthlyFixedOpex)})`, `-${formatInr(periodFixedOpex)}`, 'text-slate-600', ''],
+                ['= TRUE ADJUSTED EBITDA', formatInr(trueAdjustedEbitda), `font-black ${trueAdjustedEbitda >= 0 ? 'text-emerald-800 bg-emerald-50' : 'text-rose-800 bg-rose-50'}`, `${trueEbitdaPct}%`],
+                [`Less: Depreciation (${periodMonths.toFixed(1)} mos)`, `-${formatInr(periodDa)}`, 'text-slate-500', ''],
+                [`Less: Est. Income Tax (${taxRate}%)`, `-${formatInr(taxAmount)}`, 'text-slate-500', ''],
+                ['= NET PROFIT AFTER TAX (PAT)', formatInr(pat), `font-black ${pat >= 0 ? 'text-emerald-800' : 'text-rose-800'}`, `${patPct}%`]
+            ];
+
+            document.getElementById('sharkPnlWaterfallTbody').innerHTML = rows.map(([label, val, cls, badge]) => `
+                <tr class="${cls}">
+                    <td class="py-2 px-2">${escapeHtml(label)}</td>
+                    <td class="py-2 px-2 text-right tabular-nums">${val}</td>
+                    <td class="py-2 px-2 text-right tabular-nums text-[10px] font-extrabold">${badge ? escapeHtml(badge) : ''}</td>
+                </tr>
+            `).join('');
+        }
+
+        /* ==================== CHARTS PER TAB ==================== */
+        function renderTabCharts(tabName) {
+            if (tabName === 'weekly') {
+                const ascWeeks = currentReport.chronologicalWeeks || [];
+                const ctxT = document.getElementById('weeklyTrendChart')?.getContext('2d');
+                if (ctxT) {
+                    destroyChart('weeklyTrend');
+                    chartInstances.weeklyTrend = new Chart(ctxT, {
+                        data: {
+                            labels: ascWeeks.map(w => w.shortLabel || w.dateLabel),
+                            datasets: [
+                                { type: 'bar', label: 'Total Business', data: ascWeeks.map(w => w.totalBusiness), backgroundColor: 'rgba(15, 23, 42, 0.84)', borderRadius: 4, order: 3 },
+                                { type: 'bar', label: 'Income Paid', data: ascWeeks.map(w => w.totalIncome), backgroundColor: 'rgba(79, 70, 229, 0.72)', borderRadius: 4, order: 4 },
+                                { type: 'bar', label: 'Cost + GST', data: ascWeeks.map(w => Number(((w.totalCost || 0) + (w.gst || 0)).toFixed(2))), backgroundColor: 'rgba(245, 158, 11, 0.65)', borderRadius: 4, order: 5 },
+                                { type: 'line', label: 'Net Profit', data: ascWeeks.map(w => w.netProfit), borderColor: '#059669', backgroundColor: '#10b981', borderWidth: 2.5, pointRadius: 3.5, tension: 0.25, order: 1 }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            plugins: {
+                                legend: { position: 'top', labels: { boxWidth: 11, font: { size: 11, weight: '700' } } },
+                                tooltip: {
+                                    callbacks: {
+                                        title: (items) => ascWeeks[items[0]?.dataIndex ?? 0]?.dateLabel || '',
+                                        label: (ctx) => `${ctx.dataset.label}: ${formatInr(ctx.parsed.y)}`
+                                    }
+                                }
+                            },
+                            scales: {
+                                y: { ticks: { callback: v => '₹' + new Intl.NumberFormat('en-IN', { notation: 'compact' }).format(v) }, grid: { color: '#f1f5f9' } },
+                                x: { grid: { display: false } }
+                            }
+                        }
+                    });
+                }
+
+                const incList = currentReport.incomeBreakdown || [];
+                const ctxS = document.getElementById('incomeShareChart')?.getContext('2d');
+                if (ctxS) {
+                    destroyChart('incomeShare');
+                    chartInstances.incomeShare = new Chart(ctxS, {
+                        type: 'doughnut',
+                        data: {
+                            labels: incList.map(i => i.incomeType),
+                            datasets: [{ data: incList.map(i => i.net), backgroundColor: incList.map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length]), borderWidth: 2, borderColor: '#ffffff' }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            cutout: '62%',
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${formatInr(ctx.parsed)} (${incList[ctx.dataIndex]?.shareOfNetPct || 0}%)` } }
+                            }
+                        }
+                    });
+                }
+            } else if (tabName === 'monthly') {
+                const mAsc = currentReport.monthly?.seriesAsc || [];
+                const ctxM = document.getElementById('monthlyPnlChart')?.getContext('2d');
+                if (ctxM) {
+                    destroyChart('monthlyPnl');
+                    chartInstances.monthlyPnl = new Chart(ctxM, {
+                        data: {
+                            labels: mAsc.map(m => m.isCurrentMtd ? `${m.monthLabel} (MTD)` : m.monthLabel),
+                            datasets: [
+                                { type: 'bar', label: 'Net Collected', data: mAsc.map(m => m.netCollected), backgroundColor: 'rgba(30, 41, 59, 0.85)', borderRadius: 5, order: 3 },
+                                { type: 'bar', label: 'Commissions', data: mAsc.map(m => m.commissionPayout), backgroundColor: 'rgba(79, 70, 229, 0.72)', borderRadius: 5, order: 4 },
+                                { type: 'bar', label: 'COGS + GST', data: mAsc.map(m => Number(((m.cogs || 0) + (m.totalGst || 0)).toFixed(2))), backgroundColor: 'rgba(245, 158, 11, 0.65)', borderRadius: 5, order: 5 },
+                                { type: 'line', label: 'Pre-Opex EBITDA', data: mAsc.map(m => m.preOpexEbitda), borderColor: '#059669', backgroundColor: '#10b981', borderWidth: 3, pointRadius: 5, tension: 0.2, order: 1 }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            plugins: {
+                                legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11, weight: '700' } } },
+                                tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${formatInr(ctx.parsed.y)}` } }
+                            },
+                            scales: {
+                                y: { ticks: { callback: v => '₹' + new Intl.NumberFormat('en-IN', { notation: 'compact' }).format(v) }, grid: { color: '#f1f5f9' } },
+                                x: { grid: { display: false } }
+                            }
+                        }
+                    });
+                }
+            } else if (tabName === 'daily') {
+                const dAsc = currentReport.daily?.seriesAsc || [];
+                const ctxD = document.getElementById('dailyRevenueChart')?.getContext('2d');
+                if (ctxD) {
+                    destroyChart('dailyRev');
+                    chartInstances.dailyRev = new Chart(ctxD, {
+                        data: {
+                            labels: dAsc.map(x => x.shortDate),
+                            datasets: [
+                                { type: 'bar', label: 'Daily Revenue', data: dAsc.map(x => x.netAmount), backgroundColor: 'rgba(59, 130, 246, 0.55)', borderRadius: 3, order: 2 },
+                                { type: 'line', label: '7-Day Moving Avg', data: dAsc.map(x => x.ma7Revenue), borderColor: '#0f172a', backgroundColor: '#0f172a', borderWidth: 2.5, pointRadius: 0, tension: 0.3, order: 1 }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            plugins: {
+                                legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11, weight: '700' } } },
+                                tooltip: {
+                                    callbacks: {
+                                        title: (items) => {
+                                            const day = dAsc[items[0]?.dataIndex ?? 0];
+                                            return day ? `${day.dateLabel} (${day.orders} orders)` : '';
+                                        },
+                                        label: (ctx) => `${ctx.dataset.label}: ${formatInr(ctx.parsed.y)}`
+                                    }
+                                }
+                            },
+                            scales: {
+                                y: { ticks: { callback: v => '₹' + new Intl.NumberFormat('en-IN', { notation: 'compact' }).format(v) }, grid: { color: '#f1f5f9' } },
+                                x: { ticks: { maxTicksLimit: 18 }, grid: { display: false } }
+                            }
+                        }
+                    });
+                }
+
+                const wArr = currentReport.daily?.weekdayBreakdown || [];
+                const ctxW = document.getElementById('weekdayChart')?.getContext('2d');
+                if (ctxW) {
+                    destroyChart('weekday');
+                    chartInstances.weekday = new Chart(ctxW, {
+                        type: 'bar',
+                        data: {
+                            labels: wArr.map(w => w.weekday),
+                            datasets: [{ label: 'Avg Sales / Day', data: wArr.map(w => w.avgRevenuePerOccurrence), backgroundColor: '#4f46e5', borderRadius: 6 }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { callbacks: { label: (ctx) => `Avg: ${formatInr(ctx.parsed.y)} (${wArr[ctx.dataIndex]?.orders || 0} orders)` } }
+                            },
+                            scales: {
+                                y: { ticks: { callback: v => '₹' + new Intl.NumberFormat('en-IN', { notation: 'compact' }).format(v) }, grid: { color: '#f1f5f9' } },
+                                x: { grid: { display: false } }
+                            }
+                        }
+                    });
+                }
+            } else if (tabName === 'shark') {
+                const ue = currentReport.sharkTank?.unitEconomics || {};
+                const ctxU = document.getElementById('unitEconomicsChart')?.getContext('2d');
+                if (ctxU) {
+                    destroyChart('unitEcon');
+                    chartInstances.unitEcon = new Chart(ctxU, {
+                        type: 'bar',
+                        data: {
+                            labels: ['Product COGS', 'GST', 'MLM Commission', 'Pre-Opex CM2'],
+                            datasets: [{
+                                label: '₹ per Order',
+                                data: [ue.cogsPerOrder || 0, ue.gstPerOrder || 0, ue.commissionPerOrder || 0, ue.cm2PreOpexEbitdaPerOrder || 0],
+                                backgroundColor: ['#f59e0b', '#0ea5e9', '#ef4444', '#10b981'],
+                                borderRadius: 6
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            indexAxis: 'y',
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { callbacks: { label: (ctx) => `${formatInr(ctx.parsed.x)} per order` } }
+                            },
+                            scales: {
+                                x: { ticks: { callback: v => '₹' + v }, grid: { color: '#f1f5f9' } },
+                                y: { grid: { display: false } }
+                            }
+                        }
+                    });
+                }
+            }
+        }
+
+        document.getElementById('weeklyFilterForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            document.querySelectorAll('.preset-pill').forEach(btn => btn.setAttribute('aria-pressed', 'false'));
+            fetchWeeklyReport('live');
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            loadSavedCfoInputs();
+            renderAllSections();
+        });
+    </script>
+</body>
+</html>

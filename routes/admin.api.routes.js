@@ -10,6 +10,7 @@ const { upload, uploadPdf, memoryUpload } = require('../config/multer');
 const { getModel, scanParcelLabel, extractBillInvoice } = require('../config/ai');
 const { uploadFile, deleteCloudinaryFile } = require('../config/cloudinary');
 const orderSyncBot = require('../config/order_sync');
+const stockManager = require('../config/stock_manager');
 const logger = require('../config/logger');
 
 // Protect all admin APIs with checkAdmin
@@ -271,6 +272,11 @@ async function propagateTrackingToWithOrders(parentOrderNo, trackingNo, parentSt
             ON CONFLICT (order_no) DO UPDATE
             SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
         `, [child.order_no, cleanTrk, child.member_id || null]);
+        await stockManager.syncStockForOrderStatusChange({
+            orderNo: child.order_no,
+            nextStatus: childStatus,
+            note: `Linked With ${cleanParent}`
+        });
     }
 }
 
@@ -305,7 +311,7 @@ async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPat
     const statePatch = contactPatch?.state ? String(contactPatch.state).trim().toUpperCase() : '';
     const addressPatch = contactPatch?.address ? decodeBasicHtmlEntities(contactPatch.address).toUpperCase() : '';
 
-    await db.query(`
+    const updRes = await db.query(`
         UPDATE orders_master
         SET tracking_no = CASE WHEN $1::varchar != '' THEN $1::varchar ELSE tracking_no END,
             dispatch_status = CASE
@@ -324,8 +330,15 @@ async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPat
             state = COALESCE(NULLIF($6::varchar, ''), state),
             address = COALESCE(NULLIF($7::text, ''), address)
         WHERE UPPER(order_no) = $2::varchar
+        RETURNING dispatch_status
     `, [cleanTrk, cleanOrd, mobilePatch, pincodePatch, cityPatch, statePatch, addressPatch]);
     if (cleanTrk) {
+        const syncedStatus = updRes.rows[0]?.dispatch_status || (cleanTrk.includes('SHOP') ? 'SHOPPY' : 'DISPATCHED');
+        await stockManager.syncStockForOrderStatusChange({
+            orderNo: cleanOrd,
+            nextStatus: syncedStatus,
+            note: `Dispatched (${cleanTrk})`
+        });
         await propagateTrackingToWithOrders(cleanOrd, cleanTrk);
     }
 }
@@ -347,6 +360,11 @@ async function resetOrderTrackingForUnshippedStatus(orderNo, targetStatus) {
             delivery_status = $1::varchar
         WHERE UPPER(TRIM(order_no)) = $2::varchar
     `, [mbStatus, cleanOrd]);
+    await stockManager.syncStockForOrderStatusChange({
+        orderNo: cleanOrd,
+        nextStatus: targetStatus,
+        note: `Moved back to ${targetStatus}`
+    });
 }
 
 // ✏️ 4. Update Single Order (With Tracking Number Editing, Shop Pickup & Dispatch Status Support)
@@ -486,6 +504,12 @@ router.post('/update-order/:id', async (req, res) => {
 
                     await propagateTrackingToWithOrders(updatedOrder.order_no, cleanTracking, nextStatus);
                 }
+                await stockManager.syncStockForOrderStatusChange({
+                    orderNo: updatedOrder.order_no,
+                    nextStatus,
+                    returnCondition: req.body?.returnCondition || 'PENDING_REVIEW',
+                    note: (statusNote || '').trim()
+                });
             }
         }
 
@@ -993,6 +1017,11 @@ router.delete('/delete-consignment-parcel/:id', async (req, res) => {
                                     [cleanOrd, cleanTrk]
                                 );
                             }
+                            await stockManager.syncStockForOrderStatusChange({
+                                orderNo: cleanOrd,
+                                nextStatus: 'PENDING',
+                                note: 'Consignment parcel deleted'
+                            });
                             const linkedChildren = await db.query(
                                 `SELECT order_no, member_id FROM orders_master WHERE UPPER(TRIM(with_order_no)) = $1`,
                                 [cleanOrd]
@@ -3593,7 +3622,7 @@ router.get('/orders-v2/print-slips', async (req, res) => {
 router.post('/orders-v2/update-status', async (req, res) => {
     try {
         await db.ensureOrdersV2Schema();
-        const { ids, status, trackingNo, note } = req.body;
+        const { ids, status, trackingNo, note, returnCondition } = req.body;
         const targetStatus = String(status || '').toUpperCase().trim();
 
         if (!VALID_DISPATCH_STATUSES.has(targetStatus)) {
@@ -3680,6 +3709,12 @@ router.post('/orders-v2/update-status', async (req, res) => {
                     if (nextTracking) {
                         await propagateTrackingToWithOrders(row.order_no, nextTracking, targetStatus);
                     }
+                    await stockManager.syncStockForOrderStatusChange({
+                        orderNo: row.order_no,
+                        nextStatus: targetStatus,
+                        returnCondition: returnCondition || 'PENDING_REVIEW',
+                        note: cleanNote
+                    });
                 }
             }
         }
@@ -3783,6 +3818,11 @@ router.post('/orders-v2/link-with-order', async (req, res) => {
                         SET tracking_no = EXCLUDED.tracking_no, member_id = EXCLUDED.member_id, updated_at = NOW();
                     `, [child.order_no, parentTracking, child.member_id || null]);
                 }
+                await stockManager.syncStockForOrderStatusChange({
+                    orderNo: child.order_no,
+                    nextStatus: targetStatus,
+                    note: noteText
+                });
             }
         }
 
@@ -4307,6 +4347,459 @@ router.post('/upload-tracking-excel', memoryUpload.single('trackingFile'), async
     } catch (err) {
         console.error('Tracking Excel Upload Error:', err);
         return res.status(500).json({ success: false, msg: err.message || 'Error processing Excel tracking file' });
+    }
+});
+
+// 📊 Weekly Business & Profit Report API (Live Fetch + PostgreSQL Sync)
+router.get('/weekly-report', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    try {
+        const { fetchAndSyncWeeklyReport } = require('../config/weekly_report_parser');
+        const report = await fetchAndSyncWeeklyReport({
+            from: req.query.from,
+            to: req.query.to,
+            mode: req.query.mode || 'live'
+        });
+        return res.json(report);
+    } catch (err) {
+        console.error('Weekly Report API Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Failed to fetch weekly report' });
+    }
+});
+
+// 📥 Export Weekly Report & Income Analysis to Excel (.xlsx)
+router.get('/weekly-report/export', async (req, res) => {
+    try {
+        const { fetchAndSyncWeeklyReport } = require('../config/weekly_report_parser');
+        const report = await fetchAndSyncWeeklyReport({
+            from: req.query.from,
+            to: req.query.to,
+            mode: req.query.mode || 'live'
+        });
+
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'AviraCare Executive Admin';
+        workbook.created = new Date();
+
+        // Sheet 1: Full Weekly Breakdown (matching all 13 Avira Control columns)
+        const wsWeekly = workbook.addWorksheet('Weekly Breakdown');
+        wsWeekly.columns = [
+            { header: 'Date Range', key: 'dateLabel', width: 26 },
+            { header: 'Total Business (₹)', key: 'totalBusiness', width: 18 },
+            { header: 'Total Income Paid (₹)', key: 'totalIncome', width: 20 },
+            { header: 'Total Cost (₹)', key: 'totalCost', width: 16 },
+            { header: 'GST (₹)', key: 'gst', width: 15 },
+            { header: 'Shipping Charge (₹)', key: 'shippingCharge', width: 18 },
+            { header: 'Net Profit (₹)', key: 'netProfit', width: 17 },
+            { header: 'Profit Margin %', key: 'profitMarginPct', width: 15 },
+            { header: 'Income Type', key: 'incomeType', width: 28 },
+            { header: 'Gross (₹)', key: 'gross', width: 15 },
+            { header: 'TDS (₹)', key: 'tds', width: 14 },
+            { header: 'Admin (₹)', key: 'admin', width: 14 },
+            { header: 'Repurchase (₹)', key: 'repurchase', width: 15 },
+            { header: 'Net Income (₹)', key: 'net', width: 16 }
+        ];
+
+        const headerRow = wsWeekly.getRow(1);
+        headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+
+        for (const week of (report.weeks || [])) {
+            const incomes = Array.isArray(week.incomes) && week.incomes.length > 0
+                ? week.incomes
+                : [{ incomeType: '-', gross: 0, tds: 0, admin: 0, repurchase: 0, net: 0 }];
+
+            incomes.forEach((inc, idx) => {
+                wsWeekly.addRow({
+                    dateLabel: idx === 0 ? week.dateLabel : '',
+                    totalBusiness: idx === 0 ? week.totalBusiness : '',
+                    totalIncome: idx === 0 ? week.totalIncome : '',
+                    totalCost: idx === 0 ? week.totalCost : '',
+                    gst: idx === 0 ? week.gst : '',
+                    shippingCharge: idx === 0 ? week.shippingCharge : '',
+                    netProfit: idx === 0 ? week.netProfit : '',
+                    profitMarginPct: idx === 0 ? `${week.profitMarginPct ?? 0}%` : '',
+                    incomeType: inc.incomeType,
+                    gross: inc.gross,
+                    tds: inc.tds,
+                    admin: inc.admin,
+                    repurchase: inc.repurchase,
+                    net: inc.net
+                });
+            });
+        }
+
+        // Totals Row at Bottom
+        const k = report.kpis || {};
+        const s = report.summary || {};
+        const totRow = wsWeekly.addRow({
+            dateLabel: `TOTAL (${k.weeksCount || 0} Weeks)`,
+            totalBusiness: k.totalBusiness || 0,
+            totalIncome: k.totalIncomePaid || 0,
+            totalCost: k.totalCost || 0,
+            gst: k.totalGst || 0,
+            shippingCharge: s.totalShippingCharge || 0,
+            netProfit: k.netProfit || 0,
+            profitMarginPct: `${s.netMarginPct || 0}%`,
+            incomeType: 'ALL INCOME TYPES',
+            gross: s.totalGrossIncome || 0,
+            tds: s.totalTds || 0,
+            admin: s.totalAdminCharge || 0,
+            repurchase: s.totalRepurchase || 0,
+            net: k.totalIncomePaid || 0
+        });
+        totRow.font = { bold: true };
+        totRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+
+        // Sheet 2: Income Type Analysis
+        const wsIncome = workbook.addWorksheet('Income Type Summary');
+        wsIncome.columns = [
+            { header: 'Income Type', key: 'incomeType', width: 30 },
+            { header: 'Weeks Active', key: 'weeksCount', width: 15 },
+            { header: 'Gross Income (₹)', key: 'gross', width: 18 },
+            { header: 'TDS (₹)', key: 'tds', width: 15 },
+            { header: 'Admin Charge (₹)', key: 'admin', width: 17 },
+            { header: 'Repurchase (₹)', key: 'repurchase', width: 16 },
+            { header: 'Net Paid (₹)', key: 'net', width: 17 },
+            { header: 'Share of Payout %', key: 'shareOfNetPct', width: 18 }
+        ];
+        const incHeader = wsIncome.getRow(1);
+        incHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        incHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+
+        for (const item of (report.incomeBreakdown || [])) {
+            wsIncome.addRow({
+                incomeType: item.incomeType,
+                weeksCount: item.weeksCount,
+                gross: item.gross,
+                tds: item.tds,
+                admin: item.admin,
+                repurchase: item.repurchase,
+                net: item.net,
+                shareOfNetPct: `${item.shareOfNetPct}%`
+            });
+        }
+
+        // Helper for styling additional sheets uniformly
+        const addStyledHeader = (sheet, argb = 'FF0F172A') => {
+            const r = sheet.getRow(1);
+            r.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            r.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } };
+        };
+
+        // Sheet 3: Monthly P&L & EBITDA
+        const wsMonthly = workbook.addWorksheet('Monthly PnL & EBITDA');
+        wsMonthly.columns = [
+            { header: 'Month', key: 'monthLabel', width: 18 },
+            { header: 'Invoices', key: 'invoices', width: 12 },
+            { header: 'Unique Buyers', key: 'uniqueBuyers', width: 14 },
+            { header: 'Activation', key: 'activationOrders', width: 12 },
+            { header: 'Repurchase', key: 'repurchaseOrders', width: 12 },
+            { header: 'Gross Sales (₹)', key: 'grossSales', width: 16 },
+            { header: 'Taxable Ex-GST (₹)', key: 'taxableRevenue', width: 18 },
+            { header: 'Total GST (₹)', key: 'totalGst', width: 14 },
+            { header: 'Shipping (₹)', key: 'shippingCharged', width: 14 },
+            { header: 'Net Collected (₹)', key: 'netCollected', width: 18 },
+            { header: 'MoM Growth %', key: 'momGrowthPct', width: 14 },
+            { header: 'AOV (₹)', key: 'aov', width: 13 },
+            { header: 'COGS (₹)', key: 'cogs', width: 15 },
+            { header: 'Gross Profit CM1 (₹)', key: 'grossProfitCm1', width: 19 },
+            { header: 'CM1 Margin %', key: 'grossMarginPct', width: 14 },
+            { header: 'Commissions Paid (₹)', key: 'commissionPayout', width: 19 },
+            { header: 'Pre-Opex EBITDA (₹)', key: 'preOpexEbitda', width: 19 },
+            { header: 'EBITDA Margin % (Ex-GST)', key: 'ebitdaMarginOnTaxablePct', width: 22 }
+        ];
+        addStyledHeader(wsMonthly, 'FF1E1B4B');
+        for (const m of (report.monthly?.seriesAsc || [])) {
+            wsMonthly.addRow({
+                ...m,
+                monthLabel: m.isCurrentMtd ? `${m.monthLabel} (MTD ${m.elapsedDaysInMonth}d)` : m.monthLabel,
+                momGrowthPct: m.momGrowthPct !== null ? `${m.momGrowthPct}%` : '—',
+                grossMarginPct: `${m.grossMarginPct}%`,
+                ebitdaMarginOnTaxablePct: `${m.ebitdaMarginOnTaxablePct}%`
+            });
+        }
+
+        // Sheet 4: Daily Sales & Run Rate
+        const wsDaily = workbook.addWorksheet('Daily Sales & Run Rate');
+        wsDaily.columns = [
+            { header: 'Date', key: 'dateLabel', width: 16 },
+            { header: 'Day', key: 'weekday', width: 8 },
+            { header: 'Orders', key: 'orders', width: 10 },
+            { header: 'Buyers', key: 'uniqueBuyers', width: 10 },
+            { header: 'Activation', key: 'activationOrders', width: 12 },
+            { header: 'Repurchase', key: 'repurchaseOrders', width: 12 },
+            { header: 'Gross Sales (₹)', key: 'grossSales', width: 16 },
+            { header: 'Taxable Ex-GST (₹)', key: 'taxableRevenue', width: 18 },
+            { header: 'GST (₹)', key: 'totalGst', width: 13 },
+            { header: 'Shipping (₹)', key: 'shippingCharged', width: 13 },
+            { header: 'Net Collected (₹)', key: 'netAmount', width: 17 },
+            { header: 'AOV (₹)', key: 'aov', width: 12 },
+            { header: '7-Day Avg (₹)', key: 'ma7Revenue', width: 15 },
+            { header: 'Est. COGS (₹)', key: 'estCogs', width: 14 },
+            { header: 'Est. Payout (₹)', key: 'estCommission', width: 15 },
+            { header: 'Est. Pre-Opex EBITDA (₹)', key: 'estPreOpexEbitda', width: 22 }
+        ];
+        addStyledHeader(wsDaily, 'FF064E3B');
+        for (const d of (report.daily?.seriesDesc || [])) {
+            wsDaily.addRow(d);
+        }
+
+        // Sheet 5: Shark Tank Investor & Unit Economics Summary
+        const wsShark = workbook.addWorksheet('Shark Tank Metrics');
+        wsShark.columns = [
+            { header: 'Category', key: 'category', width: 24 },
+            { header: 'Metric', key: 'metric', width: 38 },
+            { header: 'Value', key: 'value', width: 24 },
+            { header: 'Source / Formula Note', key: 'note', width: 48 }
+        ];
+        addStyledHeader(wsShark, 'FF312E81');
+        const st = report.sharkTank || {};
+        const rr = st.runRates || {};
+        const pnl = st.pnl || {};
+        const ue = st.unitEconomics || {};
+        const ch = st.customerHealth || {};
+        const sharkRows = [
+            ['Scale & Run Rate', 'ARR (Annualized Revenue - Latest Full Month)', rr.arrGross || 0, `${rr.latestMonthLabel || 'Latest Month'} Collected × 12`],
+            ['Scale & Run Rate', 'ARR Ex-GST (Taxable Run Rate)', rr.arrExGst || 0, `${rr.latestMonthLabel || 'Latest Month'} Taxable × 12`],
+            ['Scale & Run Rate', 'Trailing 4-Week Annualized Run Rate', rr.arrFromRecent4Weeks || 0, 'Recent 4 Weeks Avg × 52'],
+            ['Scale & Run Rate', 'CMGR (Compound Monthly Growth Rate %)', `${rr.cmgrPct || 0}%`, 'Completed full months in period'],
+            ['Scale & Run Rate', 'Daily Run Rate (DRR)', rr.dailyRunRate || 0, `${rr.avgOrdersPerDay || 0} orders/active day`],
+            ['P&L & EBITDA', 'Gross Merchandise Sales (Incl. GST + Shipping)', pnl.grossMerchandiseSales || 0, `${pnl.totalOrders || 0} invoices`],
+            ['P&L & EBITDA', 'Net Revenue (Ex-GST Taxable)', pnl.netRevenueExGst || 0, 'After discounts & indirect taxes'],
+            ['P&L & EBITDA', 'COGS (Product Cost)', pnl.cogs || 0, 'Verified from Avira Control Weekly Cost'],
+            ['P&L & EBITDA', 'Gross Profit (CM1)', pnl.grossProfitCm1 || 0, `${pnl.grossMarginCm1Pct || 0}% of Ex-GST Revenue`],
+            ['P&L & EBITDA', 'MLM Commission Payout (Net Paid)', pnl.netCommissionPaid || 0, `Gross ₹${pnl.grossCommission || 0} less TDS/Admin/Repurchase`],
+            ['P&L & EBITDA', 'Pre-Opex Operating EBITDA (CM2)', pnl.preOpexEbitda || 0, `${pnl.ebitdaMarginOnExGstPct || 0}% Ex-GST / ${pnl.ebitdaMarginOnGrossPct || 0}% Gross`],
+            ['Unit Economics', 'AOV (Incl. GST & Shipping)', ue.aovInclGst || 0, 'Per invoice average'],
+            ['Unit Economics', 'Net Realized Revenue / Order (Ex-GST)', ue.netRevenueExGstPerOrder || 0, 'After GST'],
+            ['Unit Economics', 'Product COGS / Order', ue.cogsPerOrder || 0, 'Average landing product cost'],
+            ['Unit Economics', 'Gross Profit CM1 / Order', ue.cm1PerOrder || 0, `${ue.grossMarginCm1Pct || 0}% CM1 Margin`],
+            ['Unit Economics', 'MLM Commission Payout / Order', ue.commissionPerOrder || 0, 'Channel payout per order'],
+            ['Unit Economics', 'Pre-Opex EBITDA CM2 / Order', ue.cm2PreOpexEbitdaPerOrder || 0, 'Contribution before fixed rent/salary/ad spend'],
+            ['Customer & Risk', 'Total Registered Members', ch.totalMembers || 0, `${ch.activeMembers || 0} Active (${ch.activeMemberPct || 0}%)`],
+            ['Customer & Risk', 'Activation vs Repurchase Mix', `${ch.activationOrders || 0} / ${ch.repurchaseOrders || 0}`, `${ch.repeatOrderSharePct || 0}% Repurchase Order Share`],
+            ['Customer & Risk', 'Delivery Completion / Reversal Rate', `${ch.deliverySuccessPct || 100}%`, `${ch.reversalRatePct || 0}% Reversal Rate`],
+            ['Balance Sheet Risk', 'Member Wallet Liability', ch.walletLiability || 0, `Earning ₹${ch.earningWallet || 0} + Fund ₹${ch.fundWallet || 0}`]
+        ];
+        sharkRows.forEach(([category, metric, value, note]) => wsShark.addRow({ category, metric, value, note }));
+
+        const safeFrom = (report.range?.from || 'start').replace(/[^0-9-]/g, '');
+        const safeTo = (report.range?.to || 'latest').replace(/[^0-9-]/g, '');
+        const filename = `Avira_Executive_Financial_Report_${safeFrom}_to_${safeTo}.xlsx`;
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        await workbook.xlsx.write(res);
+        res.end();
+    } catch (err) {
+        console.error('Weekly Report Export Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Excel export failed' });
+    }
+});
+
+// ==================== 📦 WAREHOUSE STOCK MANAGEMENT APIs ====================
+
+router.get('/stock/overview', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    try {
+        const overview = await stockManager.getStockOverview();
+        return res.json({ success: true, ...overview });
+    } catch (err) {
+        console.error('Stock Overview Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Failed to load stock overview' });
+    }
+});
+
+router.post('/stock/sync-products', async (req, res) => {
+    try {
+        const result = await stockManager.syncProductsFromAviraGlobal();
+        const overview = await stockManager.getStockOverview();
+        return res.json({ ...result, overview });
+    } catch (err) {
+        console.error('Stock Sync Avira Products Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Product sync failed' });
+    }
+});
+
+router.post('/stock/opening-bulk', async (req, res) => {
+    try {
+        const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+        if (entries.length === 0) {
+            return res.status(400).json({ success: false, msg: 'No entries submitted.' });
+        }
+        const result = await stockManager.saveBulkOpeningStock(entries, req.session?.adminUser || 'admin');
+        const overview = await stockManager.getStockOverview();
+        return res.json({
+            success: true,
+            updatedCount: result.updatedCount,
+            msg: `Saved ${result.updatedCount} opening stock entry/entries.`,
+            overview
+        });
+    } catch (err) {
+        console.error('Stock Opening Bulk Save Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Failed to save opening stock' });
+    }
+});
+
+router.post('/stock/movement', async (req, res) => {
+    try {
+        const { productId, movementType, qty, unitCost, supplierName, billNo, note } = req.body || {};
+        const result = await stockManager.recordManualStockMovement({
+            productId,
+            movementType,
+            qty,
+            unitCost,
+            supplierName,
+            billNo,
+            note,
+            actor: req.session?.adminUser || 'admin'
+        });
+        const overview = await stockManager.getStockOverview();
+        return res.json({
+            success: true,
+            newQty: result.newQty,
+            msg: 'Stock movement recorded successfully.',
+            overview
+        });
+    } catch (err) {
+        console.error('Stock Movement Error:', err);
+        return res.status(400).json({ success: false, msg: err.message || 'Failed to record stock movement' });
+    }
+});
+
+router.post('/stock/resolve-return', async (req, res) => {
+    try {
+        const { orderNo, returnCondition, note } = req.body || {};
+        if (!orderNo || !['GOOD', 'DAMAGED'].includes(String(returnCondition || '').toUpperCase())) {
+            return res.status(400).json({ success: false, msg: 'Order number and condition (GOOD or DAMAGED) are required.' });
+        }
+        const result = await stockManager.syncStockForOrderStatusChange({
+            orderNo,
+            nextStatus: 'RETURNED',
+            returnCondition: String(returnCondition).toUpperCase(),
+            note: note || '',
+            actor: req.session?.adminUser || 'admin'
+        });
+        const overview = await stockManager.getStockOverview();
+        return res.json({
+            success: true,
+            result,
+            msg: `Return stock processed for ${orderNo} (${returnCondition}).`,
+            overview
+        });
+    } catch (err) {
+        console.error('Stock Resolve Return Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Failed to resolve returned order stock' });
+    }
+});
+
+router.post('/stock/map-alias', async (req, res) => {
+    try {
+        const { stockProductId, aliasLabel } = req.body || {};
+        const result = await stockManager.addOrderItemAliasToProduct(stockProductId, aliasLabel);
+        const overview = await stockManager.getStockOverview();
+        return res.json({
+            success: true,
+            msg: `Mapped "${aliasLabel}" → "${result.productName}".`,
+            overview
+        });
+    } catch (err) {
+        console.error('Stock Map Alias Error:', err);
+        return res.status(400).json({ success: false, msg: err.message || 'Failed to map alias' });
+    }
+});
+
+router.post('/stock/reset-all', async (req, res) => {
+    try {
+        const resetResult = await stockManager.resetAllStockToZero();
+        const overview = await stockManager.getStockOverview();
+        return res.json({
+            ...resetResult,
+            overview
+        });
+    } catch (err) {
+        console.error('Stock Reset All Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Failed to reset stock' });
+    }
+});
+
+router.get('/stock/export', async (req, res) => {
+    try {
+        const overview = await stockManager.getStockOverview();
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'AviraCare Stock Manager';
+        workbook.created = new Date();
+
+        const styleHead = (ws, color = 'FF0F172A') => {
+            const r = ws.getRow(1);
+            r.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+            r.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } };
+        };
+
+        const wsCatalog = workbook.addWorksheet('Live Stock Catalog');
+        wsCatalog.columns = [
+            { header: 'SKU', key: 'avg_sku', width: 20 },
+            { header: 'Product Name', key: 'name', width: 34 },
+            { header: 'Pack Size', key: 'pack_size', width: 18 },
+            { header: 'Category', key: 'category', width: 18 },
+            { header: 'Selling Price (₹)', key: 'selling_price', width: 16 },
+            { header: 'PV', key: 'pv', width: 10 },
+            { header: 'Cost Rate (₹)', key: 'last_cost_price', width: 14 },
+            { header: 'Opening Qty', key: 'opening_qty', width: 13 },
+            { header: 'Physical Qty', key: 'current_qty', width: 13 },
+            { header: 'Reserved (Pending)', key: 'reserved_qty', width: 17 },
+            { header: 'Available Free Qty', key: 'available_qty', width: 17 },
+            { header: 'Low Alert Limit', key: 'low_stock_threshold', width: 14 },
+            { header: 'Status', key: 'stock_status', width: 14 }
+        ];
+        styleHead(wsCatalog, 'FF064E3B');
+        (overview.products || []).forEach(p => wsCatalog.addRow({
+            ...p,
+            last_cost_price: p.last_cost_price !== null ? p.last_cost_price : ''
+        }));
+
+        const wsPick = workbook.addWorksheet('Dispatch Picking List');
+        wsPick.columns = [
+            { header: 'SKU', key: 'avg_sku', width: 20 },
+            { header: 'Product Name', key: 'name', width: 34 },
+            { header: 'Pending Orders', key: 'pending_orders_count', width: 15 },
+            { header: 'Required Qty', key: 'reserved_qty', width: 15 },
+            { header: 'Physical Stock', key: 'current_qty', width: 15 },
+            { header: 'Balance After Dispatch', key: 'available_qty', width: 20 }
+        ];
+        styleHead(wsPick, 'FF1E3A8A');
+        (overview.pickingList || []).forEach(p => wsPick.addRow(p));
+
+        const wsLedger = workbook.addWorksheet('Stock Movement Ledger');
+        wsLedger.columns = [
+            { header: 'Date / Time', key: 'created_at', width: 22 },
+            { header: 'SKU', key: 'avg_sku', width: 18 },
+            { header: 'Product Name', key: 'product_name', width: 30 },
+            { header: 'Movement Type', key: 'movement_type', width: 18 },
+            { header: 'Qty (+/-)', key: 'qty_delta', width: 12 },
+            { header: 'Damaged Qty', key: 'damaged_qty', width: 13 },
+            { header: 'Balance After', key: 'balance_after', width: 14 },
+            { header: 'Unit Cost (₹)', key: 'unit_cost', width: 13 },
+            { header: 'Order / Bill No', key: 'ref_no', width: 20 },
+            { header: 'Supplier', key: 'supplier_name', width: 22 },
+            { header: 'Note', key: 'note', width: 36 }
+        ];
+        styleHead(wsLedger, 'FF1E293B');
+        (overview.recentLedger || []).forEach(l => wsLedger.addRow({
+            ...l,
+            created_at: l.created_at ? new Date(l.created_at).toLocaleString('en-IN') : '',
+            ref_no: l.order_no || l.bill_no || ''
+        }));
+
+        const todayTag = new Date().toISOString().slice(0, 10);
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="Avira_Warehouse_Stock_${todayTag}.xlsx"`);
+        await workbook.xlsx.write(res);
+        res.end();
+    } catch (err) {
+        console.error('Stock Excel Export Error:', err);
+        return res.status(500).json({ success: false, msg: err.message || 'Stock export failed' });
     }
 });
 

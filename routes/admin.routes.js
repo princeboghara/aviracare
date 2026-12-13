@@ -435,6 +435,70 @@ router.get('/log-monitor', checkAdmin, async (req, res) => {
     }
 });
 
+// 📊 Admin Weekly Business & Profit Analysis View (Avira Control /AVGControl/weekly)
+router.get('/weekly-report', checkAdmin, async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    try {
+        const { fetchAndSyncWeeklyReport } = require('../config/weekly_report_parser');
+        const report = await fetchAndSyncWeeklyReport({
+            from: req.query.from,
+            to: req.query.to,
+            mode: req.query.mode || 'live'
+        });
+        res.render('admin/weekly_report', { report });
+    } catch (err) {
+        console.error('Weekly Report Route Error:', err);
+        res.render('admin/weekly_report', {
+            report: {
+                success: false,
+                source: 'error',
+                warning: err.message || 'Unable to load weekly report',
+                syncedAt: null,
+                range: { from: req.query.from || '', to: req.query.to || '' },
+                kpis: { totalBusiness: 0, totalIncomePaid: 0, totalCost: 0, totalGst: 0, netProfit: 0, weeksCount: 0 },
+                summary: {
+                    weeksCount: 0, profitableWeeksCount: 0, lossWeeksCount: 0,
+                    totalShippingCharge: 0, totalGrossIncome: 0, totalTds: 0,
+                    totalAdminCharge: 0, totalRepurchase: 0, totalDeductions: 0,
+                    netMarginPct: 0, payoutRatioPct: 0, costRatioPct: 0, gstRatioPct: 0, shippingRatioPct: 0,
+                    avgWeeklyBusiness: 0, avgWeeklyProfit: 0,
+                    bestWeek: null, worstWeek: null, peakBusinessWeek: null
+                },
+                incomeBreakdown: [],
+                weeks: [],
+                chronologicalWeeks: [],
+                daily: { seriesAsc: [], seriesDesc: [], summary: {}, stateBreakdown: [], statusBreakdown: [], weekdayBreakdown: [] },
+                monthly: { seriesAsc: [], seriesDesc: [], gstSummaryOfficial: [], summary: {} },
+                dashboard: null,
+                sharkTank: { runRates: {}, pnl: {}, unitEconomics: {}, customerHealth: {} }
+            }
+        });
+    }
+});
+
+// 📦 Admin Warehouse Stock Management View
+router.get('/stock', checkAdmin, async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    try {
+        const stockManager = require('../config/stock_manager');
+        const overview = await stockManager.getStockOverview();
+        res.render('admin/stock', { overview });
+    } catch (err) {
+        console.error('Admin Stock Page Error:', err);
+        res.render('admin/stock', {
+            overview: {
+                kpis: { totalSkus: 0, totalPhysicalUnits: 0, totalReservedUnits: 0, totalSellingValue: 0, totalCostValue: 0, lowStockCount: 0, outOfStockCount: 0, pendingReturnsCount: 0, unmatchedCount: 0 },
+                products: [],
+                pickingList: [],
+                pendingReturns: [],
+                recentLedger: [],
+                unmatchedItems: []
+            },
+            loadError: err.message
+        });
+    }
+});
+
 // 📄 Admin Bill Uploader & Converter View (Temporarily Locked)
 router.get('/bill-uploader', checkAdmin, (req, res) => {
     res.redirect('/admin/home?locked=bill-combo');
