@@ -147,6 +147,11 @@
 
         .orders-table-wrap { overflow-x: auto; max-inline-size: 100%; }
         .orders-table-wrap:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+        .pack-nav-btn:focus-visible,
+        .pack-close-btn:focus-visible {
+            outline: 3px solid #1d4ed8;
+            outline-offset: 2px;
+        }
     </style>
 </head>
 <body class="bg-slate-50 min-h-screen font-sans antialiased text-slate-800 w-full overflow-x-hidden block">
@@ -607,112 +612,32 @@
         </div>
     </dialog>
 
-    <!-- 📦 Native <dialog>: 1-by-1 Pending Order Packing Mode -->
-    <dialog id="packingModeDialog" class="v2-dialog v2-dialog--lg" closedby="any" aria-labelledby="packingModalTitle">
+    <!-- 📦 Native <dialog>: Clean Minimal 1-by-1 Pending Packing View -->
+    <dialog id="packingModeDialog" class="v2-dialog v2-dialog--lg" closedby="any" aria-labelledby="packCustomerName">
         <div class="bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            <!-- Dark Header -->
-            <div class="bg-slate-900 px-5 py-3.5 text-white flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="h-8 w-8 rounded-xl bg-blue-600 flex items-center justify-center text-white text-sm flex-shrink-0">
-                        <i class="fa-solid fa-box-open"></i>
-                    </div>
-                    <div class="min-w-0">
-                        <h1 id="packingModalTitle" class="text-sm font-black tracking-tight flex items-center gap-2">
-                            <span>Packing Station</span>
-                            <span id="packStepCounter" class="px-2 py-0.5 rounded-full text-[11px] font-black bg-blue-600/30 border border-blue-400/40 text-blue-200">0 / 0</span>
-                        </h1>
-                        <p id="packSessionProgressText" class="text-[11px] text-slate-300 font-semibold">0 packed in this session</p>
-                    </div>
-                </div>
-
-                <div class="flex items-center gap-2">
-                    <button type="button" id="btnPackSortToggle" onclick="togglePackingOrderDirection()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold cursor-pointer" title="Switch order sequence">
-                        <i class="fa-solid fa-arrow-down-short-wide mr-1"></i>
-                        <span id="packSortLabel">Oldest First</span>
-                    </button>
-                    <button type="button" data-dialog-close="packingModeDialog" class="h-8 w-8 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white flex items-center justify-center text-base font-bold cursor-pointer" aria-label="Close">&times;</button>
-                </div>
+            <!-- Minimal Header: Customer Name Only + Close -->
+            <div class="px-5 sm:px-6 py-4 bg-white border-b border-slate-200 flex items-start justify-between gap-4">
+                <h1 id="packCustomerName" class="text-2xl sm:text-3xl font-black text-slate-900 leading-tight break-words" style="text-wrap: balance;">—</h1>
+                <button type="button" data-dialog-close="packingModeDialog" class="pack-close-btn min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 flex items-center justify-center text-xl font-black flex-shrink-0 cursor-pointer" aria-label="Close">&times;</button>
             </div>
 
-            <!-- Thin Progress Track -->
-            <div class="w-full bg-slate-200 h-1.5">
-                <div id="packProgressBar" class="h-full bg-emerald-500 transition-all duration-200" style="width: 0%"></div>
+            <!-- Items List: ONLY Item Name + Qty -->
+            <div class="p-4 sm:p-6 overflow-y-auto flex-grow bg-slate-50/70">
+                <ul id="packItemsChecklist" class="space-y-3"></ul>
             </div>
 
-            <!-- Main Scrollable Body -->
-            <div id="packingBodyContent" class="p-4 sm:p-5 overflow-y-auto space-y-4 flex-grow">
-                <!-- Jump / Search Queue Row -->
-                <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
-                    <div class="flex items-center gap-2 min-w-0 flex-grow">
-                        <label for="packJumpSelect" class="text-[11px] font-extrabold uppercase text-slate-500 whitespace-nowrap">Jump Order:</label>
-                        <select id="packJumpSelect" onchange="jumpToPackingIndex(this.value)" class="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800 max-w-xs truncate"></select>
-                    </div>
-                    <span id="packStatusBadge" class="hidden px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        <i class="fa-solid fa-check mr-1"></i> Checked as Packed
-                    </span>
-                </div>
-
-                <!-- Order Hero Info Card -->
-                <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
-                    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                        <div>
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <span id="packOrderNo" class="text-xl sm:text-2xl font-black text-slate-900 font-mono tracking-tight">ORD-000000</span>
-                                <span id="packOrderDate" class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold"></span>
-                            </div>
-                            <p class="text-sm font-extrabold text-slate-800 mt-1">
-                                <span id="packCustomerName">-</span>
-                                <span id="packMemberId" class="ml-1.5 text-xs font-mono font-bold text-indigo-600"></span>
-                            </p>
-                        </div>
-
-                        <div class="text-right">
-                            <span id="packTotalQtyBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-sm font-black">
-                                <i class="fa-solid fa-cubes text-xs"></i>
-                                <span id="packTotalQtyText">0 pcs</span>
-                            </span>
-                            <p id="packAmountPv" class="text-xs font-bold text-slate-500 mt-1"></p>
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 border border-slate-100">
-                        <div><strong class="text-slate-700">Mobile:</strong> <span id="packMobile" class="font-mono font-bold text-slate-900">-</span></div>
-                        <div><strong class="text-slate-700">Destination:</strong> <span id="packPinCity" class="font-bold text-slate-900">-</span></div>
-                    </div>
-                </div>
-
-                <!-- Big Scannable Items Checklist -->
-                <div class="space-y-2">
-                    <div class="flex items-center justify-between">
-                        <h2 class="text-xs font-black uppercase tracking-wider text-slate-600">Items to Put Inside Carton</h2>
-                        <button type="button" id="btnPackCheckAll" onclick="toggleAllPackingItems()" class="text-xs font-bold text-blue-600 hover:underline cursor-pointer">Tick All Items</button>
-                    </div>
-                    <div id="packItemsChecklist" class="space-y-2"></div>
-                </div>
-            </div>
-
-            <!-- Footer Controls -->
-            <div class="px-4 sm:px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2">
-                    <button type="button" id="btnPackPrev" onclick="stepPackingOrder(-1)" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
-                        <i class="fa-solid fa-arrow-left mr-1"></i> Prev
-                    </button>
-                    <a id="btnPackPrintSlip" href="#" target="_blank" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs">
-                        <i class="fa-solid fa-print"></i> Print Slip
-                    </a>
-                    <button type="button" id="btnPackMoveWaiting" onclick="moveCurrentPackingOrderToWaiting()" class="px-3 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold text-xs cursor-pointer" title="Move this order to Waiting if stock is short">
-                        <i class="fa-solid fa-hourglass-half mr-1"></i> Waiting
-                    </button>
-                </div>
-
-                <div class="flex items-center gap-2">
-                    <button type="button" id="btnPackNext" onclick="stepPackingOrder(1)" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
-                        Skip / Next <i class="fa-solid fa-arrow-right ml-1"></i>
-                    </button>
-                    <button type="button" id="btnPackDoneAndNext" onclick="markCurrentPackedAndAdvance()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-xs cursor-pointer">
-                        <i class="fa-solid fa-check mr-1"></i> Packed &amp; Next
-                    </button>
-                </div>
+            <!-- Big Previous & Next Buttons -->
+            <div class="p-4 sm:p-5 bg-white border-t border-slate-200 grid grid-cols-2 gap-3.5">
+                <button type="button" id="btnPackPrev" onclick="stepPackingOrder(-1)"
+                        class="pack-nav-btn w-full min-h-[64px] sm:min-h-[72px] rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.99] border-2 border-slate-300 text-slate-900 font-black text-lg sm:text-xl flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-all">
+                    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                    <span>Previous</span>
+                </button>
+                <button type="button" id="btnPackNext" onclick="stepPackingOrder(1)" autofocus
+                        class="pack-nav-btn w-full min-h-[64px] sm:min-h-[72px] rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-black text-lg sm:text-xl flex items-center justify-center gap-2.5 shadow-sm cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-all">
+                    <span>Next</span>
+                    <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                </button>
             </div>
         </div>
     </dialog>
@@ -1708,12 +1633,9 @@
         // Initial render & automatic recovery if SSR carrier was empty or restored from bfcache
         applyFilterAndSort();
 
-        /* ==================== 📦 1-BY-1 PENDING PACKING STATION ==================== */
+        /* ==================== 📦 1-BY-1 PENDING PACKING VIEW (MINIMAL) ==================== */
         let packingQueue = [];
         let packingIndex = 0;
-        let packingOldestFirst = true;
-        const packedInSessionIds = new Set();
-        const checkedItemsByOrderId = new Map();
 
         function decodeEntityText(str) {
             return String(str == null ? '' : str)
@@ -1733,8 +1655,7 @@
             const sorted = [...source].sort((a, b) => {
                 const numA = parseInt((a.order_no || '').match(/ORD-(\d+)/i)?.[1] || '0', 10);
                 const numB = parseInt((b.order_no || '').match(/ORD-(\d+)/i)?.[1] || '0', 10);
-                const diff = numA !== numB ? numA - numB : ((a.id || 0) - (b.id || 0));
-                return packingOldestFirst ? diff : -diff;
+                return numA !== numB ? numA - numB : ((a.id || 0) - (b.id || 0));
             });
             packingQueue = sorted;
             return sorted;
@@ -1752,24 +1673,6 @@
             if (dlg && !dlg.open) dlg.showModal();
         }
 
-        function togglePackingOrderDirection() {
-            packingOldestFirst = !packingOldestFirst;
-            const currentId = packingQueue[packingIndex]?.id;
-            buildPackingQueue();
-            const newIdx = packingQueue.findIndex(o => o.id === currentId);
-            packingIndex = newIdx >= 0 ? newIdx : 0;
-            document.getElementById('packSortLabel').textContent = packingOldestFirst ? 'Oldest First' : 'Latest First';
-            renderCurrentPackingOrder();
-        }
-
-        function jumpToPackingIndex(idxStr) {
-            const idx = parseInt(idxStr, 10);
-            if (!isNaN(idx) && idx >= 0 && idx < packingQueue.length) {
-                packingIndex = idx;
-                renderCurrentPackingOrder();
-            }
-        }
-
         function renderCurrentPackingOrder() {
             const total = packingQueue.length;
             if (total === 0) {
@@ -1782,97 +1685,34 @@
 
             const ord = packingQueue[packingIndex];
             const items = parseItemsArray(ord.items_json);
-            const totalQty = items.reduce((sum, it) => sum + (parseFloat(it.qty) || 0), 0);
 
-            document.getElementById('packStepCounter').textContent = `${packingIndex + 1} / ${total}`;
-            document.getElementById('packSessionProgressText').textContent = `${packedInSessionIds.size} of ${total} marked packed in this session`;
-            document.getElementById('packProgressBar').style.width = `${Math.round(((packingIndex + 1) / total) * 100)}%`;
-
-            const jumpSel = document.getElementById('packJumpSelect');
-            jumpSel.innerHTML = packingQueue.map((o, i) => {
-                const doneMark = packedInSessionIds.has(o.id) ? '✓ ' : '';
-                return `<option value="${i}" ${i === packingIndex ? 'selected' : ''}>${doneMark}${escHtml(o.order_no)} — ${escHtml(o.name || '')}</option>`;
-            }).join('');
-
-            const isPacked = packedInSessionIds.has(ord.id);
-            document.getElementById('packStatusBadge').classList.toggle('hidden', !isPacked);
-
-            document.getElementById('packOrderNo').textContent = ord.order_no || `#${ord.id}`;
-            document.getElementById('packOrderDate').textContent = ord.order_date || '';
-            document.getElementById('packCustomerName').textContent = decodeEntityText(ord.name || '-');
-            document.getElementById('packMemberId').textContent = ord.member_id ? `(${ord.member_id})` : '';
-            document.getElementById('packTotalQtyText').textContent = `${totalQty} pcs (${items.length} item${items.length === 1 ? '' : 's'})`;
-            document.getElementById('packAmountPv').textContent = `₹${ord.amount || 0} • ${ord.pv || 0} PV`;
-            document.getElementById('packMobile').textContent = ord.mobile || '—';
-            const destParts = [ord.city, ord.state, ord.pincode].filter(Boolean).join(', ');
-            document.getElementById('packPinCity').textContent = destParts || '—';
-
-            const printLink = document.getElementById('btnPackPrintSlip');
-            if (printLink) printLink.href = `/admin/api/orders-v2/print-slip/${ord.id}`;
-
-            if (!checkedItemsByOrderId.has(ord.id)) {
-                checkedItemsByOrderId.set(ord.id, new Set());
-            }
-            const checkedSet = checkedItemsByOrderId.get(ord.id);
+            document.getElementById('packCustomerName').textContent = decodeEntityText(ord.name || '—');
 
             const listEl = document.getElementById('packItemsChecklist');
             if (items.length === 0) {
                 listEl.innerHTML = `
-                    <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-bold text-amber-900">
-                        No items synced for this order yet. Run "Sync Pending Details" to pull item names and quantities.
-                    </div>
+                    <li class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">
+                        No items found for this order.
+                    </li>
                 `;
             } else {
-                listEl.innerHTML = items.map((it, idx) => {
+                listEl.innerHTML = items.map((it) => {
                     const nameClean = decodeEntityText(it.product || it.item || 'Unnamed Item');
                     const qtyVal = parseFloat(it.qty) || 1;
                     const isMulti = qtyVal > 1;
-                    const isChecked = checkedSet.has(idx);
                     return `
-                        <label class="flex items-center justify-between gap-3 p-3 sm:p-3.5 rounded-xl border ${isChecked ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-slate-200 hover:border-blue-300'} cursor-pointer transition-all select-none">
-                            <span class="flex items-center gap-3 min-w-0">
-                                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleSinglePackingItem(${ord.id}, ${idx}, this.checked)" class="h-5 w-5 rounded accent-emerald-600 cursor-pointer flex-shrink-0">
-                                <span class="text-sm sm:text-base font-extrabold ${isChecked ? 'line-through text-emerald-800' : 'text-slate-900'} break-words">${escHtml(nameClean)}</span>
+                        <li class="flex items-center justify-between gap-4 p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                            <span class="text-base sm:text-xl font-extrabold text-slate-900 break-words leading-snug">${escHtml(nameClean)}</span>
+                            <span class="flex-shrink-0 px-4 py-2 rounded-xl font-black text-lg sm:text-2xl tabular-nums ${isMulti ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'}">
+                                ${qtyVal}
                             </span>
-                            <span class="flex-shrink-0 px-3 py-1.5 rounded-xl font-black text-sm sm:text-base tabular-nums ${isMulti ? 'bg-rose-100 text-rose-800 border-2 border-rose-300' : 'bg-slate-900 text-white'}">
-                                QTY: ${qtyVal}
-                            </span>
-                        </label>
+                        </li>
                     `;
                 }).join('');
             }
 
-            const btnAll = document.getElementById('btnPackCheckAll');
-            if (btnAll) btnAll.textContent = (items.length > 0 && checkedSet.size === items.length) ? 'Uncheck All' : 'Tick All Items';
-
             document.getElementById('btnPackPrev').disabled = packingIndex <= 0;
             document.getElementById('btnPackNext').disabled = packingIndex >= total - 1;
-            const doneBtn = document.getElementById('btnPackDoneAndNext');
-            doneBtn.innerHTML = (packingIndex >= total - 1)
-                ? '<i class="fa-solid fa-check-double mr-1"></i> Finish Packing'
-                : '<i class="fa-solid fa-check mr-1"></i> Packed &amp; Next';
-        }
-
-        function toggleSinglePackingItem(orderId, itemIdx, checked) {
-            if (!checkedItemsByOrderId.has(orderId)) checkedItemsByOrderId.set(orderId, new Set());
-            const set = checkedItemsByOrderId.get(orderId);
-            if (checked) set.add(itemIdx);
-            else set.delete(itemIdx);
-            renderCurrentPackingOrder();
-        }
-
-        function toggleAllPackingItems() {
-            const ord = packingQueue[packingIndex];
-            if (!ord) return;
-            const items = parseItemsArray(ord.items_json);
-            if (!checkedItemsByOrderId.has(ord.id)) checkedItemsByOrderId.set(ord.id, new Set());
-            const set = checkedItemsByOrderId.get(ord.id);
-            if (set.size === items.length) {
-                set.clear();
-            } else {
-                items.forEach((_, i) => set.add(i));
-            }
-            renderCurrentPackingOrder();
         }
 
         function stepPackingOrder(delta) {
@@ -1883,59 +1723,8 @@
             }
         }
 
-        function markCurrentPackedAndAdvance() {
-            const ord = packingQueue[packingIndex];
-            if (!ord) return;
-            packedInSessionIds.add(ord.id);
-            const items = parseItemsArray(ord.items_json);
-            if (!checkedItemsByOrderId.has(ord.id)) checkedItemsByOrderId.set(ord.id, new Set());
-            const set = checkedItemsByOrderId.get(ord.id);
-            items.forEach((_, i) => set.add(i));
-
-            if (packingIndex < packingQueue.length - 1) {
-                packingIndex += 1;
-                renderCurrentPackingOrder();
-            } else {
-                renderCurrentPackingOrder();
-                const dlg = document.getElementById('packingModeDialog');
-                if (dlg && dlg.open) dlg.close();
-            }
-        }
-
-        async function moveCurrentPackingOrderToWaiting() {
-            const ord = packingQueue[packingIndex];
-            if (!ord) return;
-            const btn = document.getElementById('btnPackMoveWaiting');
-            btn.disabled = true;
-            try {
-                const res = await fetch('/admin/api/orders-v2/update-status', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ids: [ord.id], status: 'WAITING', note: 'Moved to Waiting from Packing Station' })
-                });
-                const result = await res.json();
-                if (!result.success) throw new Error(result.msg || 'Update failed');
-                allOrders = sortOrdersLatestFirst(result.orders);
-                applyFilterAndSort();
-                buildPackingQueue();
-                if (packingQueue.length === 0) {
-                    const dlg = document.getElementById('packingModeDialog');
-                    if (dlg && dlg.open) dlg.close();
-                } else {
-                    if (packingIndex >= packingQueue.length) packingIndex = packingQueue.length - 1;
-                    renderCurrentPackingOrder();
-                }
-            } catch (err) {
-                alert(err.message || 'Could not move order to Waiting.');
-            } finally {
-                btn.disabled = false;
-            }
-        }
-
         document.getElementById('btnStartPacking')?.addEventListener('click', openPackingStation);
         document.getElementById('packingModeDialog')?.addEventListener('keydown', (e) => {
-            if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement?.tagName) && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-            if (document.activeElement?.tagName === 'SELECT') return;
             if (e.key === 'ArrowRight') {
                 e.preventDefault();
                 stepPackingOrder(1);
@@ -1944,6 +1733,17 @@
                 stepPackingOrder(-1);
             }
         });
+        if (!('closedBy' in HTMLDialogElement.prototype)) {
+            const outside = (e, d) => {
+                const r = d.getBoundingClientRect();
+                return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+            };
+            for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+                let pressedOutside = false;
+                dlg.addEventListener('pointerdown', (e) => { pressedOutside = outside(e, dlg); });
+                dlg.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e, dlg)) dlg.close(); });
+            }
+        }
         if (allOrders.length === 0) {
             fetchOrdersListFromServer();
         }
