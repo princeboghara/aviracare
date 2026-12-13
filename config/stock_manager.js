@@ -850,9 +850,12 @@ async function getStockOverview() {
         db.query(`
             SELECT id, order_no, member_id, name, order_date, dispatch_status, items_json
             FROM orders_master
-            WHERE id > $1::bigint
-              AND items_json IS NOT NULL
+            WHERE items_json IS NOT NULL
               AND jsonb_array_length(items_json) > 0
+              AND (
+                  UPPER(TRIM(COALESCE(dispatch_status, 'PENDING'))) = 'PENDING'
+                  OR id > $1::bigint
+              )
         `, [baselineMaxOrderId]),
         db.query(`
             SELECT d.*, om.name AS customer_name, om.member_id, om.order_date
@@ -885,11 +888,11 @@ async function getStockOverview() {
 
     for (const ord of ordersRes.rows) {
         const status = String(ord.dispatch_status || 'PENDING').toUpperCase().trim();
-        const isPendingOrWaiting = UNSHIPPED_RESERVED_STATUSES.has(status);
+        const isPendingDispatch = status === 'PENDING';
 
         const { resolved, unmatched } = resolveOrderItemsList(ord.items_json, products);
 
-        if (isPendingOrWaiting) {
+        if (isPendingDispatch) {
             for (const r of resolved) {
                 reservedMap.set(r.stock_product_id, parseCleanNumber((reservedMap.get(r.stock_product_id) || 0) + r.qty, 0));
                 const oSet = pendingOrderCountMap.get(r.stock_product_id) || new Set();
