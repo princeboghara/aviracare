@@ -8,8 +8,8 @@ const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
     max: parseInt(process.env.DB_POOL_MAX || (isServerless ? '5' : '20'), 10),
-    min: 0,
-    idleTimeoutMillis: 15000,
+    min: isServerless ? 0 : parseInt(process.env.DB_POOL_MIN || '2', 10),
+    idleTimeoutMillis: isServerless ? 15000 : 120000,
     connectionTimeoutMillis: 25000,
     keepAlive: !isServerless
 });
@@ -84,6 +84,9 @@ async function initIndexes() {
         `CREATE INDEX IF NOT EXISTS idx_orders_master_avg_order_id ON orders_master (avg_order_id);`,
         `CREATE INDEX IF NOT EXISTS idx_orders_master_pincode ON orders_master (pincode);`,
         `CREATE INDEX IF NOT EXISTS idx_orders_master_with_order_no ON orders_master (with_order_no);`,
+        `CREATE INDEX IF NOT EXISTS idx_orders_master_order_no_upper_trim ON orders_master ((UPPER(TRIM(order_no))));`,
+        `CREATE INDEX IF NOT EXISTS idx_consignment_parcels_order_no_upper_trim ON consignment_parcels ((UPPER(TRIM(order_no))));`,
+        `CREATE INDEX IF NOT EXISTS idx_pincodes_pincode_trim ON pincodes ((TRIM(pincode)), id);`,
         // One-time backfill for existing orders where dispatch_status is NULL
         `UPDATE orders_master om
          SET dispatch_status = CASE
@@ -447,7 +450,7 @@ async function enrichRowsWithPincodes(rows) {
 }
 
 /**
- * Fetches consignment parcels with Order Slip (orders_master) mobile & pincode prioritized
+ * Fetches consignment parcels in 1 SQL round-trip with Order Slip (orders_master) mobile & pincode prioritized
  * over parcel/member fallbacks, and resolves Address Line 1, City & State from `pincodes`.
  */
 async function getConsignmentParcelsResolved(consignmentId, { asc = false } = {}) {
@@ -455,8 +458,11 @@ async function getConsignmentParcelsResolved(consignmentId, { asc = false } = {}
     const orderDir = asc ? 'ASC' : 'DESC';
     const res = await queryWithRetry(`
         SELECT p.*,
-               COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(p.mobile), ''), NULLIF(TRIM(c.mobile), ''), '') AS mobile,
-               COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(p.pincode), ''), '') AS pincode
+               r.resolved_mobile AS mobile,
+               r.resolved_pin AS pincode,
+               COALESCE(NULLIF(UPPER(TRIM(pc.address)), ''), p.address, '') AS address,
+               COALESCE(NULLIF(UPPER(TRIM(pc.city)), ''), p.city, '') AS city,
+               COALESCE(NULLIF(UPPER(TRIM(pc.state)), ''), p.state, '') AS state
         FROM consignment_parcels p
         LEFT JOIN orders_master om ON (
             p.order_no IS NOT NULL
@@ -468,10 +474,94 @@ async function getConsignmentParcelsResolved(consignmentId, { asc = false } = {}
             AND TRIM(p.member_id) != ''
             AND UPPER(TRIM(c.member_id)) = UPPER(TRIM(p.member_id))
         )
+        CROSS JOIN LATERAL (
+            SELECT
+                COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(p.mobile), ''), NULLIF(TRIM(c.mobile), ''), '') AS resolved_mobile,
+                COALESCE(
+                    NULLIF(regexp_replace(COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(p.pincode), ''), ''), '[^0-9]', '', 'g'), ''),
+                    NULLIF(TRIM(om.pincode), ''),
+                    NULLIF(TRIM(p.pincode), ''),
+                    ''
+                ) AS resolved_pin
+        ) r
+        LEFT JOIN LATERAL (
+            SELECT address, city, state
+            FROM pincodes
+            WHERE TRIM(pincode) = r.resolved_pin
+            ORDER BY id ASC
+            LIMIT 1
+        ) pc ON (r.resolved_pin != '')
         WHERE p.consignment_id = $1
         ORDER BY p.id ${orderDir}
     `, [consignmentId]);
-    return await enrichRowsWithPincodes(res.rows);
+    return res.rows;
+}
+
+/**
+ * Fetches ONLY active Pending Dispatch orders for the Consignment workspace in 1 fast query
+ * (~10x faster than scanning all orders across tracking/main tables).
+ */
+async function getConsignmentPendingOrdersFast(consignmentId = null) {
+    await ensureOrdersV2Schema();
+    const hasConsignmentId = consignmentId && !isNaN(parseInt(consignmentId, 10));
+    const targetCid = hasConsignmentId ? parseInt(consignmentId, 10) : -1;
+
+    const res = await queryWithRetry(`
+        WITH with_children AS (
+            SELECT UPPER(TRIM(with_order_no)) AS parent_ord,
+                   ARRAY_AGG(UPPER(TRIM(order_no)) ORDER BY id DESC) AS linked_children
+            FROM orders_master
+            WHERE with_order_no IS NOT NULL
+              AND TRIM(with_order_no) != ''
+              AND order_no IS NOT NULL
+              AND TRIM(order_no) != ''
+            GROUP BY UPPER(TRIM(with_order_no))
+        )
+        SELECT om.id,
+               UPPER(TRIM(om.order_no)) AS order_no,
+               COALESCE(om.order_date, '') AS order_date,
+               UPPER(TRIM(COALESCE(om.member_id, ''))) AS member_id,
+               COALESCE(om.name, '') AS name,
+               COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(cust.mobile), ''), '') AS mobile,
+               COALESCE(NULLIF(regexp_replace(COALESCE(om.pincode, ''), '[^0-9]', '', 'g'), ''), NULLIF(TRIM(om.pincode), ''), '') AS pincode,
+               COALESCE(NULLIF(UPPER(TRIM(pc.city)), ''), UPPER(TRIM(COALESCE(om.city, ''))), '') AS city,
+               COALESCE(NULLIF(UPPER(TRIM(pc.state)), ''), UPPER(TRIM(COALESCE(om.state, ''))), '') AS state,
+               COALESCE(NULLIF(UPPER(TRIM(pc.address)), ''), UPPER(TRIM(COALESCE(om.address, ''))), '') AS address,
+               (pc.pincode IS NOT NULL) AS pincode_matched,
+               COALESCE(om.pv, '') AS pv,
+               COALESCE(om.amount, '') AS amount,
+               COALESCE(om.items_json, '[]'::jsonb) AS items_json,
+               COALESCE(om.with_order_no, '') AS with_order_no,
+               COALESCE(wc.linked_children, ARRAY[]::text[]) AS linked_children,
+               CASE WHEN $1::int > 0 THEN EXISTS (
+                   SELECT 1 FROM consignment_parcels cp
+                   WHERE cp.consignment_id = $1::int
+                     AND cp.order_no IS NOT NULL
+                     AND UPPER(TRIM(cp.order_no)) = UPPER(TRIM(om.order_no))
+               ) ELSE FALSE END AS already_in_consignment
+        FROM orders_master om
+        LEFT JOIN customers cust ON (
+            om.member_id IS NOT NULL AND TRIM(om.member_id) != ''
+            AND UPPER(cust.member_id) = UPPER(om.member_id)
+        )
+        LEFT JOIN LATERAL (
+            SELECT pincode, address, city, state
+            FROM pincodes
+            WHERE TRIM(pincode) = COALESCE(NULLIF(regexp_replace(COALESCE(om.pincode, ''), '[^0-9]', '', 'g'), ''), TRIM(COALESCE(om.pincode, '')))
+            ORDER BY id ASC
+            LIMIT 1
+        ) pc ON (om.pincode IS NOT NULL AND TRIM(om.pincode) != '')
+        LEFT JOIN with_children wc ON (wc.parent_ord = UPPER(TRIM(om.order_no)))
+        WHERE COALESCE(NULLIF(UPPER(TRIM(om.dispatch_status)), ''), 'PENDING') = 'PENDING'
+        ORDER BY
+            CASE
+                WHEN om.order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(om.order_no FROM 5) AS INTEGER)
+                ELSE 0
+            END DESC,
+            om.id DESC
+    `, [targetCid]);
+
+    return res.rows;
 }
 
 let weeklyReportSchemaPromise = null;
@@ -750,5 +840,6 @@ module.exports = {
     getPincodeDetailsMap,
     enrichRowsWithPincodes,
     getConsignmentParcelsResolved,
+    getConsignmentPendingOrdersFast,
     getDbInfo
 };

@@ -2268,12 +2268,26 @@
                     const cMatch = consignmentsList.find(c => String(c.id) === String(consignmentId));
                     if (cMatch) cMatch.total_parcels = currentParcelsList.length;
 
+                    const shippedSet = new Set([
+                        String(activeOrder.order_no || '').toUpperCase().trim(),
+                        ...((Array.isArray(activeOrder.linked_children) ? activeOrder.linked_children : []).map(x => String(x || '').toUpperCase().trim())),
+                        ...((Array.isArray(data.shippedOrderNos) ? data.shippedOrderNos : []).map(x => String(x || '').toUpperCase().trim()))
+                    ].filter(Boolean));
+                    pendingOrdersList = pendingOrdersList.filter(o => {
+                        const ordNo = String(o.order_no || '').toUpperCase().trim();
+                        if (shippedSet.has(ordNo)) {
+                            selectedPendingOrderIds.delete(o.id);
+                            return false;
+                        }
+                        return true;
+                    });
+
                     selectedPendingOrderIds.delete(activeOrder.id);
                     activeScannedOrderId = null;
                     pendingCardDraftToRestore = null;
 
                     renderParcelsTable();
-                    await loadPendingOrdersForConsignment();
+                    renderPendingSelectorTable();
                     updateSelectionSummaryUI();
                     renderPackingQueueTable();
                     saveConsignmentWorkspaceState();
@@ -2588,7 +2602,7 @@
                         const cMatch = consignmentsList.find(c => String(c.id) === String(activeId));
                         if (cMatch) cMatch.total_parcels = currentParcelsList.length;
                         renderParcelsTable();
-                        await loadPendingOrdersForConsignment();
+                        loadPendingOrdersForConsignment();
                     }
                 }
                 return;

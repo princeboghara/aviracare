@@ -376,320 +376,449 @@ function resolveOrderItemsList(itemsJson, stockProducts) {
 }
 
 /**
- * Applies an atomic stock ledger movement inside a provided pg client.
+ * Applies multiple stock ledger movements atomically inside a provided pg client using
+ * 1 batch row lock, 1 bulk stock_products UPDATE, and 1 bulk stock_ledger INSERT.
  */
-async function applyProductDeltaTx(client, {
-    productId,
-    movementType,
-    qtyDelta,
-    damagedQty = 0,
-    unitCost = null,
-    supplierName = '',
-    billNo = '',
-    orderNo = '',
-    orderItemLabel = '',
-    note = '',
-    createdBy = 'admin',
-    setOpeningQty = null
-}) {
+async function applyBatchProductDeltasTx(client, adjustments = []) {
+    if (!Array.isArray(adjustments) || adjustments.length === 0) return [];
+
+    const uniqueIds = [...new Set(
+        adjustments.map(a => parseInt(a.productId, 10)).filter(id => !isNaN(id))
+    )].sort((a, b) => a - b);
+
+    if (uniqueIds.length === 0) return [];
+
     const prodRes = await client.query(
-        'SELECT id, name, is_combo, current_qty, opening_qty, last_cost_price FROM stock_products WHERE id = $1 FOR UPDATE',
-        [productId]
+        'SELECT id, name, is_combo, current_qty, opening_qty, last_cost_price FROM stock_products WHERE id = ANY($1::int[]) ORDER BY id ASC FOR UPDATE',
+        [uniqueIds]
     );
-    if (prodRes.rows.length === 0) throw new Error(`Stock product #${productId} not found.`);
 
-    const cur = prodRes.rows[0];
-    if (cur.is_combo) {
-        throw new Error(`${cur.name} is a Combo Kit managed via its individual single items.`);
-    }
-    const prevQty = parseCleanNumber(cur.current_qty, 0);
-    const delta = parseCleanNumber(qtyDelta, 0);
-    const newQty = parseCleanNumber(prevQty + delta, 0);
-
-    const nextCost = (unitCost !== null && unitCost !== undefined && unitCost !== '' && Number(unitCost) > 0)
-        ? parseCleanNumber(unitCost, null)
-        : cur.last_cost_price;
-
-    if (setOpeningQty !== null && setOpeningQty !== undefined) {
-        await client.query(`
-            UPDATE stock_products
-            SET opening_qty = $1,
-                current_qty = $2,
-                last_cost_price = $3,
-                updated_at = NOW()
-            WHERE id = $4
-        `, [parseCleanNumber(setOpeningQty, 0), newQty, nextCost, productId]);
-    } else {
-        await client.query(`
-            UPDATE stock_products
-            SET current_qty = $1,
-                last_cost_price = $2,
-                updated_at = NOW()
-            WHERE id = $3
-        `, [newQty, nextCost, productId]);
+    const stateMap = new Map();
+    for (const row of prodRes.rows) {
+        stateMap.set(row.id, {
+            id: row.id,
+            name: row.name,
+            is_combo: Boolean(row.is_combo),
+            current_qty: parseCleanNumber(row.current_qty, 0),
+            opening_qty: parseCleanNumber(row.opening_qty, 0),
+            last_cost_price: row.last_cost_price,
+            dirty: false
+        });
     }
 
-    const ledgerRes = await client.query(`
-        INSERT INTO stock_ledger (
-            stock_product_id, movement_type, qty_delta, damaged_qty, balance_after,
-            unit_cost, supplier_name, bill_no, order_no, order_item_label, note, created_by
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        RETURNING *
-    `, [
-        productId,
-        movementType,
-        delta,
-        parseCleanNumber(damagedQty, 0),
-        newQty,
-        (unitCost !== null && unitCost !== undefined && unitCost !== '' && Number(unitCost) > 0) ? parseCleanNumber(unitCost, null) : null,
-        String(supplierName || '').trim(),
-        String(billNo || '').trim(),
-        String(orderNo || '').trim().toUpperCase(),
-        String(orderItemLabel || '').trim(),
-        String(note || '').trim(),
-        String(createdBy || 'admin').trim()
-    ]);
+    const ledgerRows = [];
+    const results = [];
 
-    return { newQty, ledger: ledgerRes.rows[0] };
+    for (const adj of adjustments) {
+        const pid = parseInt(adj.productId, 10);
+        const cur = stateMap.get(pid);
+        if (!cur) throw new Error(`Stock product #${pid} not found.`);
+        if (cur.is_combo) {
+            throw new Error(`${cur.name} is a Combo Kit managed via its individual single items.`);
+        }
+
+        const prevQty = cur.current_qty;
+        const delta = parseCleanNumber(adj.qtyDelta, 0);
+        const newQty = parseCleanNumber(prevQty + delta, 0);
+        const hasValidCost = adj.unitCost !== null && adj.unitCost !== undefined && adj.unitCost !== '' && Number(adj.unitCost) > 0;
+        const nextCost = hasValidCost ? parseCleanNumber(adj.unitCost, null) : cur.last_cost_price;
+
+        cur.current_qty = newQty;
+        cur.last_cost_price = nextCost;
+        if (adj.setOpeningQty !== null && adj.setOpeningQty !== undefined) {
+            cur.opening_qty = parseCleanNumber(adj.setOpeningQty, 0);
+        }
+        cur.dirty = true;
+
+        const ledgerItem = {
+            stock_product_id: pid,
+            movement_type: adj.movementType,
+            qty_delta: delta,
+            damaged_qty: parseCleanNumber(adj.damagedQty, 0),
+            balance_after: newQty,
+            unit_cost: hasValidCost ? parseCleanNumber(adj.unitCost, null) : null,
+            supplier_name: String(adj.supplierName || '').trim(),
+            bill_no: String(adj.billNo || '').trim(),
+            order_no: String(adj.orderNo || '').trim().toUpperCase(),
+            order_item_label: String(adj.orderItemLabel || '').trim(),
+            note: String(adj.note || '').trim(),
+            created_by: String(adj.createdBy || 'admin').trim()
+        };
+        ledgerRows.push(ledgerItem);
+        results.push({ newQty, ledger: ledgerItem });
+    }
+
+    const dirtyProds = Array.from(stateMap.values()).filter(s => s.dirty);
+    if (dirtyProds.length > 0) {
+        await client.query(`
+            UPDATE stock_products AS sp
+            SET opening_qty = u.opening_qty,
+                current_qty = u.current_qty,
+                last_cost_price = u.last_cost_price,
+                updated_at = NOW()
+            FROM unnest($1::int[], $2::numeric[], $3::numeric[], $4::numeric[]) AS u(id, opening_qty, current_qty, last_cost_price)
+            WHERE sp.id = u.id
+        `, [
+            dirtyProds.map(p => p.id),
+            dirtyProds.map(p => p.opening_qty),
+            dirtyProds.map(p => p.current_qty),
+            dirtyProds.map(p => p.last_cost_price)
+        ]);
+    }
+
+    if (ledgerRows.length > 0) {
+        const insRes = await client.query(`
+            INSERT INTO stock_ledger (
+                stock_product_id, movement_type, qty_delta, damaged_qty, balance_after,
+                unit_cost, supplier_name, bill_no, order_no, order_item_label, note, created_by
+            )
+            SELECT * FROM unnest(
+                $1::int[], $2::varchar[], $3::numeric[], $4::numeric[], $5::numeric[],
+                $6::numeric[], $7::varchar[], $8::varchar[], $9::varchar[], $10::varchar[], $11::text[], $12::varchar[]
+            )
+            RETURNING *
+        `, [
+            ledgerRows.map(r => r.stock_product_id),
+            ledgerRows.map(r => r.movement_type),
+            ledgerRows.map(r => r.qty_delta),
+            ledgerRows.map(r => r.damaged_qty),
+            ledgerRows.map(r => r.balance_after),
+            ledgerRows.map(r => r.unit_cost),
+            ledgerRows.map(r => r.supplier_name),
+            ledgerRows.map(r => r.bill_no),
+            ledgerRows.map(r => r.order_no),
+            ledgerRows.map(r => r.order_item_label),
+            ledgerRows.map(r => r.note),
+            ledgerRows.map(r => r.created_by)
+        ]);
+        for (let i = 0; i < results.length && i < insRes.rows.length; i++) {
+            results[i].ledger = insRes.rows[i];
+        }
+    }
+
+    return results;
 }
 
 /**
- * Synchronizes stock balances idempotently when an order transitions between dispatch states:
+ * Applies a single atomic stock ledger movement inside a provided pg client.
+ */
+async function applyProductDeltaTx(client, singleAdjustment) {
+    const res = await applyBatchProductDeltasTx(client, [singleAdjustment]);
+    return res[0] || null;
+}
+
+/**
+ * Bulk-synchronizes stock balances idempotently across 1 or many orders using batch SQL operations:
  * - DISPATCHED / SHOPPY / REDISPATCHED: auto-deducts matched items once per dispatch cycle
  * - PENDING / WAITING: reverses active dispatch deduction if unshipped/removed from consignment
  * - RETURNED: supports returnCondition ('GOOD' -> restock +, 'DAMAGED' -> loss log, 'PENDING_REVIEW' -> queued)
  */
-async function syncStockForOrderStatusChange({ orderNo, nextStatus, returnCondition = 'PENDING_REVIEW', note = '', actor = 'admin' }) {
-    const cleanOrd = String(orderNo || '').trim().toUpperCase();
-    const target = String(nextStatus || '').trim().toUpperCase();
-    if (!cleanOrd || !target) return { applied: false, reason: 'missing-order-or-status' };
+async function syncStockForOrdersBatch({ orders = [], nextStatus = '', returnCondition = 'PENDING_REVIEW', note = '', actor = 'admin', prefetchedItemsMap = null, prefetchedStockProducts = null } = {}) {
+    const normalized = [];
+    const seen = new Map();
+    for (const o of (Array.isArray(orders) ? orders : [])) {
+        const cleanOrd = String(typeof o === 'string' ? o : (o?.orderNo || o?.order_no || '')).trim().toUpperCase();
+        const target = String((typeof o === 'object' ? o?.nextStatus : '') || nextStatus || '').trim().toUpperCase();
+        if (!cleanOrd || !target) continue;
+        const entry = {
+            orderNo: cleanOrd,
+            nextStatus: target,
+            returnCondition: String((typeof o === 'object' ? o?.returnCondition : '') || returnCondition || 'PENDING_REVIEW').toUpperCase().trim(),
+            note: String((typeof o === 'object' ? o?.note : '') || note || '').trim()
+        };
+        seen.set(cleanOrd, entry);
+    }
+    normalized.push(...seen.values());
+
+    if (normalized.length === 0) return [];
 
     await db.ensureStockSchema();
-    const client = await pool.connect();
 
+    const orderNosAll = normalized.map(n => n.orderNo);
+    const missingItemsOrdNos = prefetchedItemsMap
+        ? orderNosAll.filter(no => !prefetchedItemsMap.has(no))
+        : orderNosAll;
+
+    const [ordsRes, prodsRes] = await Promise.all([
+        missingItemsOrdNos.length > 0
+            ? db.query('SELECT UPPER(TRIM(order_no)) AS order_no, items_json FROM orders_master WHERE UPPER(TRIM(order_no)) = ANY($1::varchar[])', [missingItemsOrdNos])
+            : Promise.resolve({ rows: [] }),
+        prefetchedStockProducts
+            ? Promise.resolve({ rows: prefetchedStockProducts })
+            : db.query('SELECT * FROM stock_products WHERE is_active = TRUE')
+    ]);
+
+    const itemsByOrd = new Map(prefetchedItemsMap || []);
+    for (const r of ordsRes.rows) {
+        itemsByOrd.set(r.order_no, r.items_json || []);
+    }
+
+    const stockProducts = prodsRes.rows || [];
+    if (stockProducts.length === 0) {
+        return normalized.map(n => ({ orderNo: n.orderNo, applied: false, reason: 'no-stock-catalog' }));
+    }
+
+    const client = await pool.connect();
     try {
         await client.query('BEGIN');
 
-        const ordRes = await client.query(
-            'SELECT order_no, items_json FROM orders_master WHERE UPPER(TRIM(order_no)) = $1 LIMIT 1',
-            [cleanOrd]
-        );
-        const itemsJson = ordRes.rows[0]?.items_json || [];
-
         const dedRes = await client.query(
-            'SELECT * FROM stock_order_deductions WHERE order_no = $1 FOR UPDATE',
-            [cleanOrd]
+            'SELECT * FROM stock_order_deductions WHERE order_no = ANY($1::varchar[]) FOR UPDATE',
+            [orderNosAll]
         );
-        const prevDed = dedRes.rows[0] || null;
-        const prevDedStatus = String(prevDed?.deducted_status || '').toUpperCase();
+        const dedMap = new Map(dedRes.rows.map(d => [String(d.order_no || '').toUpperCase().trim(), d]));
 
-        const prodsRes = await client.query('SELECT * FROM stock_products WHERE is_active = TRUE');
-        const stockProducts = prodsRes.rows;
+        const batchDeltas = [];
+        const deductionUpserts = [];
+        const outcomeList = [];
 
-        if (stockProducts.length === 0) {
-            await client.query('COMMIT');
-            return { applied: false, reason: 'no-stock-catalog' };
-        }
+        for (const reqItem of normalized) {
+            const { orderNo: cleanOrd, nextStatus: target, returnCondition: cond, note: itemNote } = reqItem;
+            const itemsJson = itemsByOrd.get(cleanOrd) || [];
+            const prevDed = dedMap.get(cleanOrd) || null;
+            const prevDedStatus = String(prevDed?.deducted_status || '').toUpperCase();
 
-        // Case 1: Order shipped / picked up at Shoppy / re-dispatched
-        if (SHIPPED_ACTIVE_STATUSES.has(target)) {
-            if (SHIPPED_ACTIVE_STATUSES.has(prevDedStatus)) {
-                await client.query('COMMIT');
-                return { applied: false, reason: 'already-deducted' };
-            }
+            // Case 1: Order shipped / picked up at Shoppy / re-dispatched
+            if (SHIPPED_ACTIVE_STATUSES.has(target)) {
+                if (SHIPPED_ACTIVE_STATUSES.has(prevDedStatus)) {
+                    outcomeList.push({ orderNo: cleanOrd, applied: false, reason: 'already-deducted' });
+                    continue;
+                }
 
-            const { resolved, unmatched } = resolveOrderItemsList(itemsJson, stockProducts);
-            for (const item of resolved) {
-                await applyProductDeltaTx(client, {
-                    productId: item.stock_product_id,
-                    movementType: 'DISPATCH_OUT',
-                    qtyDelta: -Math.abs(item.qty),
-                    orderNo: cleanOrd,
-                    orderItemLabel: item.labels.join(', '),
-                    note: note || `Auto-deducted on ${target}`,
-                    createdBy: actor
-                });
-            }
-
-            await client.query(`
-                INSERT INTO stock_order_deductions (order_no, deducted_status, return_condition, items_resolved_json, unmatched_items_json, updated_at)
-                VALUES ($1, $2, '', $3::jsonb, $4::jsonb, NOW())
-                ON CONFLICT (order_no) DO UPDATE SET
-                    deducted_status = EXCLUDED.deducted_status,
-                    return_condition = '',
-                    items_resolved_json = EXCLUDED.items_resolved_json,
-                    unmatched_items_json = EXCLUDED.unmatched_items_json,
-                    updated_at = NOW()
-            `, [cleanOrd, target, JSON.stringify(resolved), JSON.stringify(unmatched)]);
-
-            await client.query('COMMIT');
-            return { applied: true, action: 'DISPATCH_OUT', deductedCount: resolved.length, unmatched };
-        }
-
-        // Case 2: Order moved back to PENDING or WAITING (reverse active deduction)
-        if (UNSHIPPED_RESERVED_STATUSES.has(target)) {
-            if (!SHIPPED_ACTIVE_STATUSES.has(prevDedStatus)) {
-                await client.query('COMMIT');
-                return { applied: false, reason: 'nothing-to-reverse' };
-            }
-
-            const prevItems = Array.isArray(prevDed.items_resolved_json) ? prevDed.items_resolved_json : [];
-            for (const item of prevItems) {
-                await applyProductDeltaTx(client, {
-                    productId: item.stock_product_id,
-                    movementType: 'DISPATCH_REVERSAL',
-                    qtyDelta: Math.abs(parseCleanNumber(item.qty, 0)),
-                    orderNo: cleanOrd,
-                    orderItemLabel: (item.labels || [item.name]).join(', '),
-                    note: note || `Reversed back to ${target}`,
-                    createdBy: actor
-                });
-            }
-
-            await client.query(`
-                UPDATE stock_order_deductions
-                SET deducted_status = 'REVERSED', return_condition = '', updated_at = NOW()
-                WHERE order_no = $1
-            `, [cleanOrd]);
-
-            await client.query('COMMIT');
-            return { applied: true, action: 'DISPATCH_REVERSAL', reversedCount: prevItems.length };
-        }
-
-        // Case 3: Order moved to RETURNED
-        if (target === 'RETURNED') {
-            const cond = String(returnCondition || 'PENDING_REVIEW').toUpperCase().trim();
-            const sourceItems = (prevDed && Array.isArray(prevDed.items_resolved_json) && prevDed.items_resolved_json.length > 0)
-                ? prevDed.items_resolved_json
-                : resolveOrderItemsList(itemsJson, stockProducts).resolved;
-            const unmatched = prevDed?.unmatched_items_json || resolveOrderItemsList(itemsJson, stockProducts).unmatched;
-
-            // Avoid duplicate restock/damage if already finalized with the same condition
-            if ((cond === 'GOOD' && prevDedStatus === 'RETURN_GOOD') || (cond === 'DAMAGED' && prevDedStatus === 'RETURN_DAMAGE')) {
-                await client.query('COMMIT');
-                return { applied: false, reason: 'return-already-recorded' };
-            }
-
-            if (cond === 'GOOD') {
-                for (const item of sourceItems) {
-                    await applyProductDeltaTx(client, {
+                const { resolved, unmatched } = resolveOrderItemsList(itemsJson, stockProducts);
+                for (const item of resolved) {
+                    batchDeltas.push({
                         productId: item.stock_product_id,
-                        movementType: 'RETURN_RESTOCK',
+                        movementType: 'DISPATCH_OUT',
+                        qtyDelta: -Math.abs(item.qty),
+                        orderNo: cleanOrd,
+                        orderItemLabel: item.labels.join(', '),
+                        note: itemNote || `Auto-deducted on ${target}`,
+                        createdBy: actor
+                    });
+                }
+
+                deductionUpserts.push({
+                    order_no: cleanOrd,
+                    deducted_status: target,
+                    return_condition: '',
+                    items_resolved_json: JSON.stringify(resolved),
+                    unmatched_items_json: JSON.stringify(unmatched)
+                });
+                outcomeList.push({ orderNo: cleanOrd, applied: true, action: 'DISPATCH_OUT', deductedCount: resolved.length, unmatched });
+                continue;
+            }
+
+            // Case 2: Order moved back to PENDING or WAITING (reverse active deduction)
+            if (UNSHIPPED_RESERVED_STATUSES.has(target)) {
+                if (!SHIPPED_ACTIVE_STATUSES.has(prevDedStatus)) {
+                    outcomeList.push({ orderNo: cleanOrd, applied: false, reason: 'nothing-to-reverse' });
+                    continue;
+                }
+
+                const prevItems = Array.isArray(prevDed.items_resolved_json) ? prevDed.items_resolved_json : [];
+                for (const item of prevItems) {
+                    batchDeltas.push({
+                        productId: item.stock_product_id,
+                        movementType: 'DISPATCH_REVERSAL',
                         qtyDelta: Math.abs(parseCleanNumber(item.qty, 0)),
                         orderNo: cleanOrd,
                         orderItemLabel: (item.labels || [item.name]).join(', '),
-                        note: note || 'Returned in Good Condition (Restocked)',
+                        note: itemNote || `Reversed back to ${target}`,
                         createdBy: actor
                     });
                 }
-                await client.query(`
-                    INSERT INTO stock_order_deductions (order_no, deducted_status, return_condition, items_resolved_json, unmatched_items_json, updated_at)
-                    VALUES ($1, 'RETURN_GOOD', 'GOOD', $2::jsonb, $3::jsonb, NOW())
-                    ON CONFLICT (order_no) DO UPDATE SET
-                        deducted_status = 'RETURN_GOOD',
-                        return_condition = 'GOOD',
-                        items_resolved_json = EXCLUDED.items_resolved_json,
-                        unmatched_items_json = EXCLUDED.unmatched_items_json,
-                        updated_at = NOW()
-                `, [cleanOrd, JSON.stringify(sourceItems), JSON.stringify(unmatched)]);
-                await client.query('COMMIT');
-                return { applied: true, action: 'RETURN_RESTOCK', count: sourceItems.length };
+
+                deductionUpserts.push({
+                    order_no: cleanOrd,
+                    deducted_status: 'REVERSED',
+                    return_condition: '',
+                    items_resolved_json: JSON.stringify(prevDed.items_resolved_json || []),
+                    unmatched_items_json: JSON.stringify(prevDed.unmatched_items_json || [])
+                });
+                outcomeList.push({ orderNo: cleanOrd, applied: true, action: 'DISPATCH_REVERSAL', reversedCount: prevItems.length });
+                continue;
             }
 
-            if (cond === 'DAMAGED') {
-                for (const item of sourceItems) {
-                    await applyProductDeltaTx(client, {
-                        productId: item.stock_product_id,
-                        movementType: 'RETURN_DAMAGE',
-                        qtyDelta: 0,
-                        damagedQty: Math.abs(parseCleanNumber(item.qty, 0)),
-                        orderNo: cleanOrd,
-                        orderItemLabel: (item.labels || [item.name]).join(', '),
-                        note: note || 'Returned Damaged / Expired (Not Restocked)',
-                        createdBy: actor
-                    });
+            // Case 3: Order moved to RETURNED
+            if (target === 'RETURNED') {
+                const computed = resolveOrderItemsList(itemsJson, stockProducts);
+                const sourceItems = (prevDed && Array.isArray(prevDed.items_resolved_json) && prevDed.items_resolved_json.length > 0)
+                    ? prevDed.items_resolved_json
+                    : computed.resolved;
+                const unmatched = prevDed?.unmatched_items_json || computed.unmatched;
+
+                if ((cond === 'GOOD' && prevDedStatus === 'RETURN_GOOD') || (cond === 'DAMAGED' && prevDedStatus === 'RETURN_DAMAGE')) {
+                    outcomeList.push({ orderNo: cleanOrd, applied: false, reason: 'return-already-recorded' });
+                    continue;
                 }
-                await client.query(`
-                    INSERT INTO stock_order_deductions (order_no, deducted_status, return_condition, items_resolved_json, unmatched_items_json, updated_at)
-                    VALUES ($1, 'RETURN_DAMAGE', 'DAMAGED', $2::jsonb, $3::jsonb, NOW())
-                    ON CONFLICT (order_no) DO UPDATE SET
-                        deducted_status = 'RETURN_DAMAGE',
-                        return_condition = 'DAMAGED',
-                        items_resolved_json = EXCLUDED.items_resolved_json,
-                        unmatched_items_json = EXCLUDED.unmatched_items_json,
-                        updated_at = NOW()
-                `, [cleanOrd, JSON.stringify(sourceItems), JSON.stringify(unmatched)]);
-                await client.query('COMMIT');
-                return { applied: true, action: 'RETURN_DAMAGE', count: sourceItems.length };
+
+                if (cond === 'GOOD') {
+                    for (const item of sourceItems) {
+                        batchDeltas.push({
+                            productId: item.stock_product_id,
+                            movementType: 'RETURN_RESTOCK',
+                            qtyDelta: Math.abs(parseCleanNumber(item.qty, 0)),
+                            orderNo: cleanOrd,
+                            orderItemLabel: (item.labels || [item.name]).join(', '),
+                            note: itemNote || 'Returned in Good Condition (Restocked)',
+                            createdBy: actor
+                        });
+                    }
+                    deductionUpserts.push({
+                        order_no: cleanOrd,
+                        deducted_status: 'RETURN_GOOD',
+                        return_condition: 'GOOD',
+                        items_resolved_json: JSON.stringify(sourceItems),
+                        unmatched_items_json: JSON.stringify(unmatched)
+                    });
+                    outcomeList.push({ orderNo: cleanOrd, applied: true, action: 'RETURN_RESTOCK', count: sourceItems.length });
+                    continue;
+                }
+
+                if (cond === 'DAMAGED') {
+                    for (const item of sourceItems) {
+                        batchDeltas.push({
+                            productId: item.stock_product_id,
+                            movementType: 'RETURN_DAMAGE',
+                            qtyDelta: 0,
+                            damagedQty: Math.abs(parseCleanNumber(item.qty, 0)),
+                            orderNo: cleanOrd,
+                            orderItemLabel: (item.labels || [item.name]).join(', '),
+                            note: itemNote || 'Returned Damaged / Expired (Not Restocked)',
+                            createdBy: actor
+                        });
+                    }
+                    deductionUpserts.push({
+                        order_no: cleanOrd,
+                        deducted_status: 'RETURN_DAMAGE',
+                        return_condition: 'DAMAGED',
+                        items_resolved_json: JSON.stringify(sourceItems),
+                        unmatched_items_json: JSON.stringify(unmatched)
+                    });
+                    outcomeList.push({ orderNo: cleanOrd, applied: true, action: 'RETURN_DAMAGE', count: sourceItems.length });
+                    continue;
+                }
+
+                deductionUpserts.push({
+                    order_no: cleanOrd,
+                    deducted_status: 'RETURN_PENDING',
+                    return_condition: 'PENDING_REVIEW',
+                    items_resolved_json: JSON.stringify(sourceItems),
+                    unmatched_items_json: JSON.stringify(unmatched)
+                });
+                outcomeList.push({ orderNo: cleanOrd, applied: true, action: 'RETURN_PENDING', count: sourceItems.length });
+                continue;
             }
 
-            // Default: queued for manual review inside Stock Page
+            outcomeList.push({ orderNo: cleanOrd, applied: false, reason: 'no-stock-rule-for-status' });
+        }
+
+        if (batchDeltas.length > 0) {
+            await applyBatchProductDeltasTx(client, batchDeltas);
+        }
+
+        if (deductionUpserts.length > 0) {
             await client.query(`
                 INSERT INTO stock_order_deductions (order_no, deducted_status, return_condition, items_resolved_json, unmatched_items_json, updated_at)
-                VALUES ($1, 'RETURN_PENDING', 'PENDING_REVIEW', $2::jsonb, $3::jsonb, NOW())
+                SELECT order_no, deducted_status, return_condition, items_resolved_json::jsonb, unmatched_items_json::jsonb, NOW()
+                FROM unnest($1::varchar[], $2::varchar[], $3::varchar[], $4::text[], $5::text[])
+                    AS u(order_no, deducted_status, return_condition, items_resolved_json, unmatched_items_json)
                 ON CONFLICT (order_no) DO UPDATE SET
-                    deducted_status = 'RETURN_PENDING',
-                    return_condition = 'PENDING_REVIEW',
+                    deducted_status = EXCLUDED.deducted_status,
+                    return_condition = EXCLUDED.return_condition,
                     items_resolved_json = EXCLUDED.items_resolved_json,
                     unmatched_items_json = EXCLUDED.unmatched_items_json,
                     updated_at = NOW()
-            `, [cleanOrd, JSON.stringify(sourceItems), JSON.stringify(unmatched)]);
-            await client.query('COMMIT');
-            return { applied: true, action: 'RETURN_PENDING', count: sourceItems.length };
+            `, [
+                deductionUpserts.map(d => d.order_no),
+                deductionUpserts.map(d => d.deducted_status),
+                deductionUpserts.map(d => d.return_condition),
+                deductionUpserts.map(d => d.items_resolved_json),
+                deductionUpserts.map(d => d.unmatched_items_json)
+            ]);
         }
 
         await client.query('COMMIT');
-        return { applied: false, reason: 'no-stock-rule-for-status' };
+        return outcomeList;
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
-        console.warn(`⚠️ Stock sync warning for ${cleanOrd} (${target}):`, err.message);
-        return { applied: false, error: err.message };
+        console.warn(`⚠️ Batch stock sync warning (${nextStatus}):`, err.message);
+        return normalized.map(n => ({ orderNo: n.orderNo, applied: false, error: err.message }));
     } finally {
         client.release();
     }
 }
 
 /**
- * Bulk-saves user-entered Opening Stock quantities cleanly by delta vs current_qty or direct opening reset.
- * When mode='SET_CURRENT', sets BOTH opening_qty and current_qty to the typed count (ideal for initial count setup!).
+ * Synchronizes stock balances idempotently for a single order transition.
+ */
+async function syncStockForOrderStatusChange({ orderNo, nextStatus, returnCondition = 'PENDING_REVIEW', note = '', actor = 'admin' }) {
+    const outcomes = await syncStockForOrdersBatch({
+        orders: [{ orderNo, nextStatus, returnCondition, note }],
+        nextStatus,
+        returnCondition,
+        note,
+        actor
+    });
+    return outcomes[0] || { applied: false, reason: 'missing-order-or-status' };
+}
+
+/**
+ * Bulk-saves user-entered Opening Stock quantities in 1 batch lock + 1 bulk UPDATE + 1 bulk ledger INSERT.
  */
 async function saveBulkOpeningStock(entries = [], actor = 'admin') {
     await db.ensureStockSchema();
+    const cleanEntries = [];
+    for (const entry of entries) {
+        const productId = parseInt(entry.id, 10);
+        if (!isNaN(productId)) cleanEntries.push({ ...entry, productId });
+    }
+    if (cleanEntries.length === 0) return { success: true, updatedCount: 0 };
+
     const client = await pool.connect();
     let updatedCount = 0;
 
     try {
         await client.query('BEGIN');
-        for (const entry of entries) {
-            const productId = parseInt(entry.id, 10);
-            if (isNaN(productId)) continue;
+        const uniqueIds = [...new Set(cleanEntries.map(e => e.productId))].sort((a, b) => a - b);
+        const prodRes = await client.query(
+            'SELECT id, is_combo, current_qty, opening_qty, low_stock_threshold, last_cost_price FROM stock_products WHERE id = ANY($1::int[]) ORDER BY id ASC FOR UPDATE',
+            [uniqueIds]
+        );
+        const prodMap = new Map(prodRes.rows.map(r => [r.id, r]));
 
-            const prodRes = await client.query('SELECT id, is_combo, current_qty, opening_qty, low_stock_threshold FROM stock_products WHERE id = $1 FOR UPDATE', [productId]);
-            if (prodRes.rows.length === 0 || prodRes.rows[0].is_combo) continue;
+        const metaUpdates = [];
+        const qtyAdjustments = [];
 
-            const cur = prodRes.rows[0];
+        for (const entry of cleanEntries) {
+            const cur = prodMap.get(entry.productId);
+            if (!cur || cur.is_combo) continue;
+
             const newQty = entry.qty !== undefined && entry.qty !== '' ? parseCleanNumber(entry.qty, null) : null;
             const newThreshold = entry.low_stock_threshold !== undefined && entry.low_stock_threshold !== ''
                 ? Math.max(0, parseInt(entry.low_stock_threshold, 10) || 0)
                 : cur.low_stock_threshold;
-            const newCost = (entry.cost_price !== undefined && entry.cost_price !== '' && Number(entry.cost_price) >= 0)
+            const hasCostField = entry.cost_price !== undefined && entry.cost_price !== '' && Number(entry.cost_price) >= 0;
+            const newCost = hasCostField
                 ? (Number(entry.cost_price) === 0 ? null : parseCleanNumber(entry.cost_price, null))
                 : undefined;
 
-            if (newThreshold !== cur.low_stock_threshold) {
-                await client.query('UPDATE stock_products SET low_stock_threshold = $1, updated_at = NOW() WHERE id = $2', [newThreshold, productId]);
-            }
-            if (newCost !== undefined) {
-                await client.query('UPDATE stock_products SET last_cost_price = $1, updated_at = NOW() WHERE id = $2', [newCost, productId]);
+            const metaChanged = newThreshold !== cur.low_stock_threshold || (newCost !== undefined && newQty === null);
+            if (metaChanged) {
+                metaUpdates.push({
+                    id: cur.id,
+                    threshold: newThreshold,
+                    cost: newCost !== undefined ? newCost : cur.last_cost_price
+                });
             }
 
             if (newQty !== null) {
                 const prevCurrent = parseCleanNumber(cur.current_qty, 0);
                 const delta = parseCleanNumber(newQty - prevCurrent, 0);
                 if (delta !== 0 || parseCleanNumber(cur.opening_qty, 0) !== newQty) {
-                    await applyProductDeltaTx(client, {
-                        productId,
+                    qtyAdjustments.push({
+                        productId: cur.id,
                         movementType: 'OPENING',
                         qtyDelta: delta,
                         unitCost: newCost,
@@ -697,10 +826,32 @@ async function saveBulkOpeningStock(entries = [], actor = 'admin') {
                         createdBy: actor,
                         setOpeningQty: newQty
                     });
+                    cur.current_qty = newQty;
+                    cur.opening_qty = newQty;
                     updatedCount++;
                 }
             }
         }
+
+        if (metaUpdates.length > 0) {
+            await client.query(`
+                UPDATE stock_products AS sp
+                SET low_stock_threshold = u.threshold,
+                    last_cost_price = u.cost,
+                    updated_at = NOW()
+                FROM unnest($1::int[], $2::int[], $3::numeric[]) AS u(id, threshold, cost)
+                WHERE sp.id = u.id
+            `, [
+                metaUpdates.map(m => m.id),
+                metaUpdates.map(m => m.threshold),
+                metaUpdates.map(m => m.cost)
+            ]);
+        }
+
+        if (qtyAdjustments.length > 0) {
+            await applyBatchProductDeltasTx(client, qtyAdjustments);
+        }
+
         await client.query('COMMIT');
         return { success: true, updatedCount };
     } catch (err) {
@@ -1044,6 +1195,7 @@ module.exports = {
     resolveOrderItemToStockProduct,
     resolveOrderItemsList,
     syncStockForOrderStatusChange,
+    syncStockForOrdersBatch,
     saveBulkOpeningStock,
     recordManualStockMovement,
     addOrderItemAliasToProduct,
