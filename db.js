@@ -7,9 +7,9 @@ const isServerless = Boolean(process.env.VERCEL);
 const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
-    max: parseInt(process.env.DB_POOL_MAX || (isServerless ? '5' : '20'), 10),
-    min: isServerless ? 0 : parseInt(process.env.DB_POOL_MIN || '2', 10),
-    idleTimeoutMillis: isServerless ? 15000 : 120000,
+    max: parseInt(process.env.DB_POOL_MAX || (isServerless ? '2' : '4'), 10),
+    min: 0,
+    idleTimeoutMillis: isServerless ? 5000 : 12000,
     connectionTimeoutMillis: 25000,
     keepAlive: !isServerless
 });
@@ -227,19 +227,41 @@ function ensureOrdersV2Schema() {
     return ordersV2SchemaPromise;
 }
 
+function isTransientDbError(err) {
+    const msg = String(err?.message || '');
+    const code = String(err?.code || '');
+    const isPoolExhausted = code === 'XX000' || msg.includes('EMAXCONNSESSION') || msg.includes('max clients reached');
+    const isNetErr = code === 'ERR_INVALID_IP_ADDRESS' || code === 'EAI_AGAIN' || code === 'ENOTFOUND' || code === 'ECONNRESET' || code === 'ETIMEDOUT' || msg.includes('Connection terminated') || msg.includes('Client has encountered a connection error');
+    return { isTransient: isPoolExhausted || isNetErr, isPoolExhausted };
+}
+
 /**
- * Executes a pool query with automatic single retry on transient DNS/connection hiccups.
+ * Acquires a pool client with bounded backoff retry on Supabase session pooler saturation (EMAXCONNSESSION) or transient network errors.
  */
-async function queryWithRetry(text, params) {
+async function connectWithRetry(attempt = 0) {
+    try {
+        return await pool.connect();
+    } catch (err) {
+        const { isTransient, isPoolExhausted } = isTransientDbError(err);
+        if (!isTransient || attempt >= 3) throw err;
+        const delayMs = isPoolExhausted ? (attempt + 1) * 350 : 250;
+        await new Promise(r => setTimeout(r, delayMs));
+        return connectWithRetry(attempt + 1);
+    }
+}
+
+/**
+ * Executes a pool query with automatic bounded retry on Supabase pooler limits and transient DNS/connection hiccups.
+ */
+async function queryWithRetry(text, params, attempt = 0) {
     try {
         return await pool.query(text, params);
     } catch (err) {
-        const msg = String(err?.message || '');
-        const code = String(err?.code || '');
-        const isTransient = code === 'ERR_INVALID_IP_ADDRESS' || code === 'EAI_AGAIN' || code === 'ENOTFOUND' || code === 'ECONNRESET' || code === 'ETIMEDOUT' || msg.includes('Connection terminated') || msg.includes('Client has encountered a connection error');
-        if (!isTransient) throw err;
-        await new Promise(r => setTimeout(r, 200));
-        return await pool.query(text, params);
+        const { isTransient, isPoolExhausted } = isTransientDbError(err);
+        if (!isTransient || attempt >= 3) throw err;
+        const delayMs = isPoolExhausted ? (attempt + 1) * 350 : 250;
+        await new Promise(r => setTimeout(r, delayMs));
+        return queryWithRetry(text, params, attempt + 1);
     }
 }
 
@@ -828,6 +850,7 @@ function ensureStockSchema() {
 module.exports = { 
     pool,
     query: queryWithRetry,
+    connectWithRetry,
     initIndexes,
     ensureOrdersV2Schema,
     ensureWeeklyReportSchema,

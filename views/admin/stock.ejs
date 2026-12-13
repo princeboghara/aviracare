@@ -1176,7 +1176,33 @@
             }
         }
 
-        document.addEventListener('DOMContentLoaded', renderAllStockViews);
+        const initialStockLoadError = <%- JSON.stringify(typeof loadError !== 'undefined' && loadError ? String(loadError) : '').replace(/</g, '\\u003c') %>;
+
+        async function recoverStockOverviewIfNeeded() {
+            renderAllStockViews();
+            if (!initialStockLoadError && Array.isArray(stockData.products) && stockData.products.length > 0) return;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const res = await fetch('/admin/api/stock/overview', { cache: 'no-store' });
+                    if (res.status === 401) {
+                        window.location.href = '/admin/login';
+                        return;
+                    }
+                    const data = await res.json();
+                    if (res.ok && data.success && data.overview && Array.isArray(data.overview.products) && data.overview.products.length > 0) {
+                        stockData = data.overview;
+                        renderAllStockViews();
+                        return;
+                    }
+                } catch (_) {}
+                await new Promise(r => setTimeout(r, 700));
+            }
+            if (initialStockLoadError) {
+                showNotice(`Unable to load stock from database (${initialStockLoadError}). Please click Refresh or wait a moment.`, true);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', recoverStockOverviewIfNeeded);
     </script>
 </body>
 </html>

@@ -193,7 +193,7 @@ async function syncProductsFromAviraGlobal({ importStock = false, actor = 'admin
     let updatedCount = 0;
     const stockImportEntries = [];
 
-    const client = await pool.connect();
+    const client = await db.connectWithRetry();
     try {
         await client.query('BEGIN');
         for (const item of items) {
@@ -558,7 +558,7 @@ async function syncStockForOrdersBatch({ orders = [], nextStatus = '', returnCon
         return normalized.map(n => ({ orderNo: n.orderNo, applied: false, reason: 'no-stock-catalog' }));
     }
 
-    const client = await pool.connect();
+    const client = await db.connectWithRetry();
     try {
         await client.query('BEGIN');
 
@@ -776,7 +776,7 @@ async function saveBulkOpeningStock(entries = [], actor = 'admin') {
     }
     if (cleanEntries.length === 0) return { success: true, updatedCount: 0 };
 
-    const client = await pool.connect();
+    const client = await db.connectWithRetry();
     let updatedCount = 0;
 
     try {
@@ -888,7 +888,7 @@ async function recordManualStockMovement({ productId, movementType, qty, unitCos
         throw new Error('Invalid movement type.');
     }
 
-    const client = await pool.connect();
+    const client = await db.connectWithRetry();
     try {
         await client.query('BEGIN');
         const result = await applyProductDeltaTx(client, {
@@ -939,7 +939,7 @@ async function addOrderItemAliasToProduct(stockProductId, rawAliasLabel) {
  */
 async function resetAllStockToZero() {
     await db.ensureStockSchema();
-    const client = await pool.connect();
+    const client = await db.connectWithRetry();
     try {
         await client.query('BEGIN');
         await client.query(`
@@ -984,21 +984,33 @@ async function resetAllStockToZero() {
 async function getStockOverview() {
     await db.ensureStockSchema();
 
-    let prodRes = await db.query('SELECT * FROM stock_products WHERE is_active = TRUE ORDER BY name ASC, id ASC');
-    if (prodRes.rows.length === 0) {
-        await syncProductsFromAviraGlobal();
-        prodRes = await db.query('SELECT * FROM stock_products WHERE is_active = TRUE ORDER BY name ASC, id ASC');
-    }
+    const client = await db.connectWithRetry();
+    let released = false;
+    const safeRelease = () => {
+        if (!released) {
+            released = true;
+            client.release();
+        }
+    };
+    let products = [];
+    let settingsRows = [];
+    let ordersRes, pendingReturnsRes, ledgerRes, sold30Res;
 
-    const products = prodRes.rows;
+    try {
+        let prodRes = await client.query('SELECT * FROM stock_products WHERE is_active = TRUE ORDER BY name ASC, id ASC');
+        if (prodRes.rows.length === 0) {
+            safeRelease();
+            await syncProductsFromAviraGlobal();
+            return await getStockOverview();
+        }
+        products = prodRes.rows;
 
-    const settingsRes = await db.query(`SELECT key, value FROM stock_settings WHERE key IN ('baseline_max_order_id', 'baseline_at')`);
-    const settingsMap = new Map(settingsRes.rows.map(r => [r.key, r.value]));
-    const baselineMaxOrderId = parseInt(settingsMap.get('baseline_max_order_id') || '0', 10) || 0;
-    const baselineAt = settingsMap.get('baseline_at') || null;
+        const settingsRes = await client.query(`SELECT key, value FROM stock_settings WHERE key IN ('baseline_max_order_id', 'baseline_at')`);
+        settingsRows = settingsRes.rows;
+        const settingsMapTemp = new Map(settingsRows.map(r => [r.key, r.value]));
+        const baseId = parseInt(settingsMapTemp.get('baseline_max_order_id') || '0', 10) || 0;
 
-    const [ordersRes, pendingReturnsRes, ledgerRes, sold30Res] = await Promise.all([
-        db.query(`
+        ordersRes = await client.query(`
             SELECT id, order_no, member_id, name, order_date, dispatch_status, items_json
             FROM orders_master
             WHERE items_json IS NOT NULL
@@ -1007,29 +1019,38 @@ async function getStockOverview() {
                   UPPER(TRIM(COALESCE(dispatch_status, 'PENDING'))) = 'PENDING'
                   OR id > $1::bigint
               )
-        `, [baselineMaxOrderId]),
-        db.query(`
+        `, [baseId]);
+
+        pendingReturnsRes = await client.query(`
             SELECT d.*, om.name AS customer_name, om.member_id, om.order_date
             FROM stock_order_deductions d
             LEFT JOIN orders_master om ON UPPER(TRIM(om.order_no)) = d.order_no
             WHERE d.return_condition = 'PENDING_REVIEW'
             ORDER BY d.updated_at DESC
-        `),
-        db.query(`
+        `);
+
+        ledgerRes = await client.query(`
             SELECT l.*, sp.name AS product_name, sp.avg_sku
             FROM stock_ledger l
             JOIN stock_products sp ON sp.id = l.stock_product_id
             ORDER BY l.id DESC
             LIMIT 120
-        `),
-        db.query(`
+        `);
+
+        sold30Res = await client.query(`
             SELECT stock_product_id, COALESCE(SUM(ABS(qty_delta)), 0)::numeric AS sold_qty
             FROM stock_ledger
             WHERE movement_type = 'DISPATCH_OUT'
               AND created_at >= NOW() - INTERVAL '30 days'
             GROUP BY stock_product_id
-        `)
-    ]);
+        `);
+    } finally {
+        safeRelease();
+    }
+
+    const settingsMap = new Map(settingsRows.map(r => [r.key, r.value]));
+    const baselineMaxOrderId = parseInt(settingsMap.get('baseline_max_order_id') || '0', 10) || 0;
+    const baselineAt = settingsMap.get('baseline_at') || null;
 
     const reservedMap = new Map();
     const pendingOrderCountMap = new Map();
