@@ -2,7 +2,7 @@
  * 📦 AviraCare Stock & Warehouse Inventory Engine
  * - Imports single SKUs directly from Avira Global (/AVGControl/products): Name, Selling Price, PV (Opening Qty = 0)
  * - Smartly resolves Order items_json (including "X Combo: 12 Products Combo" & spelling aliases)
- * - Auto-reserves PENDING/WAITING order quantities & auto-deducts atomically on DISPATCHED / SHOPPY / REDISPATCHED
+ * - Auto-reserves PENDING order quantities & auto-deducts atomically ONLY on DISPATCHED / REDISPATCHED (SHOPPY does not deduct warehouse stock)
  * - Supports Good Restock (+) vs Damaged Write-off on RETURNED orders, plus manual Opening & Purchase Inward entries
  */
 
@@ -11,8 +11,10 @@ const pool = db.pool;
 const orderSyncBot = require('./order_sync');
 const { decodeHtmlEntities, stripTags } = require('./order_details_parser');
 
-const SHIPPED_ACTIVE_STATUSES = new Set(['DISPATCHED', 'SHOPPY', 'REDISPATCHED']);
+const SHIPPED_ACTIVE_STATUSES = new Set(['DISPATCHED', 'REDISPATCHED']);
 const UNSHIPPED_RESERVED_STATUSES = new Set(['PENDING', 'WAITING']);
+const NON_STOCK_DEDUCTING_STATUSES = new Set(['PENDING', 'WAITING', 'SHOPPY']);
+const REVERSIBLE_DEDUCTED_STATUSES = new Set(['DISPATCHED', 'REDISPATCHED', 'SHOPPY']);
 
 // Verified 12 individual component products inside "12 Products Combo" (AV-CB-001)
 const TWELVE_PRODUCTS_COMBO_COMPONENTS = [
@@ -509,8 +511,8 @@ async function applyProductDeltaTx(client, singleAdjustment) {
 
 /**
  * Bulk-synchronizes stock balances idempotently across 1 or many orders using batch SQL operations:
- * - DISPATCHED / SHOPPY / REDISPATCHED: auto-deducts matched items once per dispatch cycle
- * - PENDING / WAITING: reverses active dispatch deduction if unshipped/removed from consignment
+ * - DISPATCHED / REDISPATCHED: auto-deducts matched items once per dispatch cycle
+ * - PENDING / WAITING / SHOPPY: never cuts warehouse stock; reverses active dispatch deduction if already cut earlier
  * - RETURNED: supports returnCondition ('GOOD' -> restock +, 'DAMAGED' -> loss log, 'PENDING_REVIEW' -> queued)
  */
 async function syncStockForOrdersBatch({ orders = [], nextStatus = '', returnCondition = 'PENDING_REVIEW', note = '', actor = 'admin', prefetchedItemsMap = null, prefetchedStockProducts = null } = {}) {
@@ -578,7 +580,7 @@ async function syncStockForOrdersBatch({ orders = [], nextStatus = '', returnCon
             const prevDed = dedMap.get(cleanOrd) || null;
             const prevDedStatus = String(prevDed?.deducted_status || '').toUpperCase();
 
-            // Case 1: Order shipped / picked up at Shoppy / re-dispatched
+            // Case 1: Order shipped / re-dispatched via courier (SHOPPY never deducts warehouse stock)
             if (SHIPPED_ACTIVE_STATUSES.has(target)) {
                 if (SHIPPED_ACTIVE_STATUSES.has(prevDedStatus)) {
                     outcomeList.push({ orderNo: cleanOrd, applied: false, reason: 'already-deducted' });
@@ -609,9 +611,9 @@ async function syncStockForOrdersBatch({ orders = [], nextStatus = '', returnCon
                 continue;
             }
 
-            // Case 2: Order moved back to PENDING or WAITING (reverse active deduction)
-            if (UNSHIPPED_RESERVED_STATUSES.has(target)) {
-                if (!SHIPPED_ACTIVE_STATUSES.has(prevDedStatus)) {
+            // Case 2: Order moved to PENDING, WAITING, or SHOPPY (never cuts warehouse stock; reverses prior deduction if any)
+            if (NON_STOCK_DEDUCTING_STATUSES.has(target)) {
+                if (!REVERSIBLE_DEDUCTED_STATUSES.has(prevDedStatus)) {
                     outcomeList.push({ orderNo: cleanOrd, applied: false, reason: 'nothing-to-reverse' });
                     continue;
                 }
