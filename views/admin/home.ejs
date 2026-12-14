@@ -71,6 +71,12 @@
                 box-shadow: 0 8px 16px -2px rgba(37, 99, 235, 0.06);
             }
         }
+
+        .analytics-toggle-btn:focus-visible,
+        #productSellingTableWrap:focus-visible {
+            outline: 2px solid #2563eb;
+            outline-offset: 2px;
+        }
     </style>
 </head>
 <body class="bg-slate-50 min-h-screen font-sans antialiased text-slate-800 w-full overflow-x-hidden block">
@@ -483,6 +489,144 @@
             </div>
         </section>
 
+        <!-- 🏆 Product Selling Intelligence Section (Top Moving SKUs & Stock Demand) -->
+        <section class="space-y-4" id="productSalesSection">
+            <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pb-1">
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2">
+                        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 via-teal-600 to-cyan-600 text-white flex items-center justify-center text-xs font-black shadow-xs">
+                            <i class="fa-solid fa-ranking-star"></i>
+                        </div>
+                        <h2 class="text-sm sm:text-base font-black text-slate-900 tracking-tight">Product Selling Analytics (Top Moving Products)</h2>
+                    </div>
+                    <p class="text-[11px] text-slate-400 font-medium sm:pl-10">Fastest-selling individual products across non-returned orders (includes 12-Product Combos) linked with live warehouse stock</p>
+                </div>
+
+                <!-- Interactive Timeframe & Metric Controls -->
+                <div class="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+                    <div class="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[10px] sm:text-[11px] font-bold" role="group" aria-label="Product sales timeframe">
+                        <button type="button" data-prod-period="7d" onclick="switchProductPeriod('7d')" aria-pressed="false" class="analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all text-slate-500 hover:text-slate-800 cursor-pointer">
+                            7 Days
+                        </button>
+                        <button type="button" data-prod-period="30d" onclick="switchProductPeriod('30d')" aria-pressed="false" class="analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all text-slate-500 hover:text-slate-800 cursor-pointer">
+                            30 Days
+                        </button>
+                        <button type="button" data-prod-period="all" onclick="switchProductPeriod('all')" aria-pressed="true" class="analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all font-black bg-white text-emerald-700 shadow-2xs cursor-pointer">
+                            All Orders
+                        </button>
+                    </div>
+
+                    <div class="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[10px] sm:text-[11px] font-bold" role="group" aria-label="Product sales ranking metric">
+                        <button type="button" data-prod-metric="units" onclick="switchProductMetric('units')" aria-pressed="true" class="analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all font-black bg-white text-indigo-700 shadow-2xs cursor-pointer">
+                            Units Sold
+                        </button>
+                        <button type="button" data-prod-metric="ordersCount" onclick="switchProductMetric('ordersCount')" aria-pressed="false" class="analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all text-slate-500 hover:text-slate-800 cursor-pointer">
+                            Orders
+                        </button>
+                        <button type="button" data-prod-metric="revenue" onclick="switchProductMetric('revenue')" aria-pressed="false" class="analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all text-slate-500 hover:text-slate-800 cursor-pointer">
+                            Value &#8377;
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="corp-card p-4 sm:p-5 space-y-4">
+                <!-- Summary KPI Strip inside Product Card -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-3.5 border-b border-slate-100">
+                    <div class="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <span class="text-[10px] font-black text-emerald-700 uppercase tracking-wider block">#1 Best Seller</span>
+                            <span id="prodTopName" class="text-xs sm:text-sm font-black text-slate-900 truncate block">--</span>
+                            <span id="prodTopMeta" class="text-[10px] font-semibold text-emerald-800 block mt-0.5">--</span>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-sm flex-shrink-0 shadow-xs">
+                            <i class="fa-solid fa-crown"></i>
+                        </div>
+                    </div>
+
+                    <div class="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <span class="text-[10px] font-black text-indigo-700 uppercase tracking-wider block">Total Units Sold</span>
+                            <span id="prodTotalUnits" class="text-xs sm:text-sm font-black text-slate-900 block">0 pcs</span>
+                            <span id="prodTotalOrdersMeta" class="text-[10px] font-semibold text-indigo-800 block mt-0.5">0 orders analyzed</span>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm flex-shrink-0 shadow-xs">
+                            <i class="fa-solid fa-cubes"></i>
+                        </div>
+                    </div>
+
+                    <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-100 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <span class="text-[10px] font-black text-amber-800 uppercase tracking-wider block">Top 3 Share &amp; Value</span>
+                            <span id="prodTop3Share" class="text-xs sm:text-sm font-black text-slate-900 block">0% of units</span>
+                            <span id="prodTotalRevenueMeta" class="text-[10px] font-semibold text-amber-900 block mt-0.5">&#8377;0 est. retail</span>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center text-sm flex-shrink-0 shadow-xs">
+                            <i class="fa-solid fa-fire-flame-curved"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Side-by-Side Horizontal Bar Chart & Ranked Data Table -->
+                <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+                    <!-- Left: Top 12 Horizontal Bar Chart -->
+                    <div class="xl:col-span-7 min-w-0 flex flex-col">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="h-2.5 w-2.5 rounded-full bg-emerald-600 ring-4 ring-emerald-50 flex-shrink-0"></span>
+                                <h3 id="prodChartHeading" class="text-xs sm:text-sm font-black text-slate-900 truncate">Top 12 Products by Units Sold</h3>
+                            </div>
+                            <div class="flex items-center gap-3 text-[10px] font-bold text-slate-500">
+                                <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span> Top 3 Leaders</span>
+                                <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-indigo-500 inline-block"></span> High Demand</span>
+                            </div>
+                        </div>
+
+                        <div class="relative w-full h-[360px] sm:h-[390px] p-2 rounded-xl bg-slate-50/50 border border-slate-100">
+                            <canvas id="productSellingChart" role="img" aria-label="Horizontal bar chart showing top 12 selling products"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Right: Accessible Semantic Ranked Table (Top 25 + Live Stock Alert) -->
+                    <div class="xl:col-span-5 min-w-0 flex flex-col">
+                        <div class="flex items-center justify-between gap-2 mb-2.5">
+                            <h3 class="text-xs sm:text-sm font-black text-slate-900">Top 25 Ranking &amp; Stock Watch</h3>
+                            <span id="prodDistinctBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">0 SKUs</span>
+                        </div>
+
+                        <div id="productSellingTableWrap" tabindex="0" role="region" aria-labelledby="productSellingTableCaption" class="flex-1 overflow-auto max-h-[390px] rounded-xl border border-slate-200/80 bg-white">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <caption id="productSellingTableCaption" class="sr-only">Ranked best-selling products with units sold, share percentage, order count, estimated retail revenue, and current stock quantity</caption>
+                                <thead class="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs text-[10px] font-extrabold uppercase tracking-wider text-slate-600 border-b border-slate-200">
+                                    <tr>
+                                        <th scope="col" class="py-2 pl-3 pr-1.5 w-8">#</th>
+                                        <th scope="col" class="py-2 px-2">Product</th>
+                                        <th scope="col" class="py-2 px-2 text-right">Sold</th>
+                                        <th scope="col" class="py-2 px-2 text-right">Orders</th>
+                                        <th scope="col" class="py-2 pl-2 pr-3 text-right">Stock</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="productSellingTableBody" class="divide-y divide-slate-100">
+                                    <tr>
+                                        <td colspan="5" class="py-8 text-center text-slate-400 text-xs font-medium">Loading product sales data...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Card Footer -->
+                <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] text-slate-500 font-medium">
+                    <span id="prodFooterNote" class="truncate">Excludes returned orders &bull; Combos automatically broken into individual SKUs</span>
+                    <a href="/admin/stock" class="inline-flex items-center gap-1.5 font-bold text-indigo-600 hover:text-indigo-800 transition-colors">
+                        <span>Open Warehouse Stock Hub</span>
+                        <i class="fa-solid fa-arrow-right text-[10px]"></i>
+                    </a>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <!-- 📋 Executive Footer -->
@@ -502,9 +646,47 @@
         // 📊 Fast Chart Instances & View State
         let dailyDispatchChart = null;
         let stateDonutChart = null;
+        let productSellingChart = null;
         let currentTrendView = 'wave'; // 'wave' | 'bar'
         let currentGeoView = 'leaderboard'; // 'leaderboard' | 'donut'
+        let currentProductPeriod = 'all'; // '7d' | '30d' | 'all'
+        let currentProductMetric = 'units'; // 'units' | 'ordersCount' | 'revenue'
         let currentAnalytics = {};
+
+        function escHtml(str) {
+            return String(str == null ? '' : str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function switchProductPeriod(period) {
+            if (currentProductPeriod === period) return;
+            currentProductPeriod = period;
+            document.querySelectorAll('[data-prod-period]').forEach(btn => {
+                const active = btn.getAttribute('data-prod-period') === period;
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+                btn.className = active
+                    ? 'analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all font-black bg-white text-emerald-700 shadow-2xs cursor-pointer'
+                    : 'analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all text-slate-500 hover:text-slate-800 cursor-pointer';
+            });
+            renderProductSellingSection(currentAnalytics.productSelling || null);
+        }
+
+        function switchProductMetric(metric) {
+            if (currentProductMetric === metric) return;
+            currentProductMetric = metric;
+            document.querySelectorAll('[data-prod-metric]').forEach(btn => {
+                const active = btn.getAttribute('data-prod-metric') === metric;
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+                btn.className = active
+                    ? 'analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all font-black bg-white text-indigo-700 shadow-2xs cursor-pointer'
+                    : 'analytics-toggle-btn min-h-[28px] px-2.5 py-1 rounded-md transition-all text-slate-500 hover:text-slate-800 cursor-pointer';
+            });
+            renderProductSellingSection(currentAnalytics.productSelling || null);
+        }
 
         try {
             const dataElem = document.getElementById('rawAnalyticsData');
@@ -595,6 +777,9 @@
 
             // 5. Render Fulfillment & Pipeline Donut Chart (Circular Chart)
             renderFulfillmentDonutChart(data.totals || {});
+
+            // 6. Render Product Selling Analytics Chart & Table
+            renderProductSellingSection(data.productSelling || null);
         }
 
         // 🔢 Update KPI Cards in Real-Time
@@ -1064,6 +1249,212 @@
                     }
                 }
             });
+        }
+
+        // 🏆 Render Product Selling Analytics (Horizontal Bar Chart + Top 25 Stock Watch Table)
+        function renderProductSellingSection(productSelling) {
+            const periods = (productSelling && productSelling.periods) ? productSelling.periods : {};
+            const bucket = periods[currentProductPeriod] || periods.all || {
+                label: 'All Orders',
+                ordersCount: 0,
+                totalUnits: 0,
+                totalRevenue: 0,
+                distinctProducts: 0,
+                top3SharePct: 0,
+                topProduct: null,
+                products: []
+            };
+
+            const products = Array.isArray(bucket.products) ? bucket.products : [];
+            const metricKey = currentProductMetric;
+            const sortedProducts = [...products].sort((a, b) => (b[metricKey] || 0) - (a[metricKey] || 0));
+
+            const metricMeta = {
+                units: { label: 'Units Sold', unitSuffix: ' pcs' },
+                ordersCount: { label: 'Orders Count', unitSuffix: ' orders' },
+                revenue: { label: 'Est. Revenue (₹)', unitSuffix: '' }
+            }[metricKey] || { label: 'Units Sold', unitSuffix: ' pcs' };
+
+            const headingEl = document.getElementById('prodChartHeading');
+            if (headingEl) {
+                headingEl.textContent = `Top 12 Products by ${metricMeta.label} (${bucket.label || 'All Orders'})`;
+            }
+
+            const topItem = sortedProducts[0] || bucket.topProduct;
+            const topNameEl = document.getElementById('prodTopName');
+            const topMetaEl = document.getElementById('prodTopMeta');
+            if (topNameEl) topNameEl.textContent = topItem ? topItem.name : 'No sales yet';
+            if (topMetaEl) {
+                topMetaEl.textContent = topItem
+                    ? `${Number(topItem.units || 0).toLocaleString('en-IN')} units • ${topItem.sharePct || 0}% share • Stock: ${topItem.currentQty}`
+                    : 'Sync orders to populate';
+            }
+
+            const totalUnitsEl = document.getElementById('prodTotalUnits');
+            const totalOrdersMetaEl = document.getElementById('prodTotalOrdersMeta');
+            if (totalUnitsEl) totalUnitsEl.textContent = `${Number(bucket.totalUnits || 0).toLocaleString('en-IN')} pcs`;
+            if (totalOrdersMetaEl) {
+                totalOrdersMetaEl.textContent = `${Number(bucket.ordersCount || 0).toLocaleString('en-IN')} orders • ${bucket.distinctProducts || 0} active SKUs`;
+            }
+
+            const top3El = document.getElementById('prodTop3Share');
+            const revEl = document.getElementById('prodTotalRevenueMeta');
+            if (top3El) top3El.textContent = `${bucket.top3SharePct || 0}% Top 3 unit share`;
+            if (revEl) revEl.textContent = `₹${Number(bucket.totalRevenue || 0).toLocaleString('en-IN')} est. retail value`;
+
+            const distinctBadge = document.getElementById('prodDistinctBadge');
+            if (distinctBadge) distinctBadge.textContent = `${bucket.distinctProducts || 0} SKUs Sold`;
+
+            // Render Top 12 Horizontal Bar Chart
+            const canvas = document.getElementById('productSellingChart');
+            if (canvas) {
+                const top12 = sortedProducts.slice(0, 12);
+                const hasData = top12.length > 0;
+                const labels = hasData ? top12.map(p => p.name) : ['No Product Sales Yet'];
+                const values = hasData ? top12.map(p => Number(p[metricKey] || 0)) : [0];
+                const barColors = hasData
+                    ? top12.map((_, idx) => idx < 3 ? 'rgba(16, 185, 129, 0.90)' : 'rgba(79, 70, 229, 0.85)')
+                    : ['rgba(148, 163, 184, 0.4)'];
+                const hoverColors = hasData
+                    ? top12.map((_, idx) => idx < 3 ? 'rgba(5, 150, 105, 1)' : 'rgba(67, 56, 202, 1)')
+                    : ['rgba(148, 163, 184, 0.6)'];
+
+                canvas.setAttribute(
+                    'aria-label',
+                    hasData
+                        ? `Horizontal bar chart of top ${top12.length} selling products by ${metricMeta.label}. Number 1 is ${top12[0].name} with ${top12[0].units} units sold.`
+                        : 'No product sales data available for selected period.'
+                );
+
+                if (productSellingChart) {
+                    productSellingChart.destroy();
+                    productSellingChart = null;
+                }
+
+                const ctx = canvas.getContext('2d');
+                productSellingChart = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: metricMeta.label,
+                            data: values,
+                            backgroundColor: barColors,
+                            hoverBackgroundColor: hoverColors,
+                            borderRadius: 6,
+                            borderSkipped: false,
+                            barThickness: 20
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 280, easing: 'easeOutQuart' },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: '#0f172a',
+                                titleColor: '#ffffff',
+                                bodyColor: '#e2e8f0',
+                                padding: 10,
+                                cornerRadius: 8,
+                                callbacks: {
+                                    title: function(items) {
+                                        const idx = items[0] ? items[0].dataIndex : -1;
+                                        const p = top12[idx];
+                                        return p ? `#${idx + 1} ${p.name} (${p.category})` : '';
+                                    },
+                                    label: function(context) {
+                                        const p = top12[context.dataIndex];
+                                        if (!p) return ' No data';
+                                        return [
+                                            ` Sold: ${Number(p.units || 0).toLocaleString('en-IN')} pcs (${p.sharePct}%)`,
+                                            ` Orders: ${Number(p.ordersCount || 0).toLocaleString('en-IN')} orders`,
+                                            ` Est. Value: ₹${Number(p.revenue || 0).toLocaleString('en-IN')}`,
+                                            ` Live Stock: ${p.currentQty} pcs`
+                                        ];
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                beginAtZero: true,
+                                ticks: {
+                                    precision: 0,
+                                    font: { family: 'Plus Jakarta Sans', weight: '600', size: 10 },
+                                    color: '#64748b',
+                                    callback: function(value) {
+                                        if (metricKey === 'revenue') {
+                                            return value >= 1000 ? `₹${Math.round(value / 1000)}k` : `₹${value}`;
+                                        }
+                                        return value;
+                                    }
+                                },
+                                grid: { color: '#e2e8f0' }
+                            },
+                            y: {
+                                ticks: {
+                                    autoSkip: false,
+                                    font: { family: 'Plus Jakarta Sans', weight: '700', size: 11 },
+                                    color: '#334155',
+                                    callback: function(value) {
+                                        const raw = this.getLabelForValue(value) || '';
+                                        return raw.length > 28 ? raw.slice(0, 27) + '…' : raw;
+                                    }
+                                },
+                                grid: { display: false }
+                            }
+                        }
+                    }
+                });
+            }
+
+            // Render Top 25 Semantic Ranked Leaderboard Table
+            const tbody = document.getElementById('productSellingTableBody');
+            if (tbody) {
+                if (!sortedProducts.length) {
+                    tbody.innerHTML = `
+                        <tr>
+                            <td colspan="5" class="py-10 text-center text-slate-400 text-xs font-semibold">
+                                No product sales found for ${escHtml(bucket.label || 'selected period')}.
+                            </td>
+                        </tr>`;
+                    return;
+                }
+
+                tbody.innerHTML = sortedProducts.map((p, idx) => {
+                    const qty = Number(p.currentQty || 0);
+                    let stockBadge = `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">${qty}</span>`;
+                    if (qty <= 0) {
+                        stockBadge = `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-50 text-rose-700 border border-rose-200">0 OUT</span>`;
+                    } else if (qty <= 10) {
+                        stockBadge = `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">${qty} LOW</span>`;
+                    }
+
+                    const rankBadgeClass = idx < 3
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 text-slate-600';
+
+                    return `
+                        <tr class="hover:bg-slate-50/90 transition-colors">
+                            <td class="py-2 pl-3 pr-1.5 align-middle">
+                                <span class="inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-black ${rankBadgeClass}">${idx + 1}</span>
+                            </td>
+                            <th scope="row" class="py-2 px-2 font-bold text-slate-800 text-left align-middle">
+                                <div class="text-[11px] font-extrabold text-slate-900 leading-snug">${escHtml(p.name)}</div>
+                                <div class="text-[10px] font-medium text-slate-400">${escHtml(p.category)} &bull; &#8377;${Number(p.revenue || 0).toLocaleString('en-IN')}</div>
+                            </th>
+                            <td class="py-2 px-2 text-right align-middle whitespace-nowrap">
+                                <div class="font-black text-slate-900 text-xs">${Number(p.units || 0).toLocaleString('en-IN')}</div>
+                                <div class="text-[10px] font-mono font-bold text-emerald-700">${p.sharePct || 0}%</div>
+                            </td>
+                            <td class="py-2 px-2 text-right align-middle font-bold text-slate-600 whitespace-nowrap">${Number(p.ordersCount || 0).toLocaleString('en-IN')}</td>
+                            <td class="py-2 pl-2 pr-3 text-right align-middle whitespace-nowrap">${stockBadge}</td>
+                        </tr>`;
+                }).join('');
+            }
         }
 
         // 🔄 Fast Refresh Trigger

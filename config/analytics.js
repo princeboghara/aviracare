@@ -1,14 +1,171 @@
 const db = require('../db');
+const { resolveOrderItemsList } = require('./stock_manager');
 
 /**
  * 📊 Avira Care Executive Dashboard Analytics Service
  * Ultra-fast cached analytics engine.
- * Computes daily dispatch stats, state distribution, and consignment summaries.
+ * Computes daily dispatch stats, state distribution, top-selling products, and consignment summaries.
  */
 
 let cachedAnalytics = null;
 let cacheTimestamp = 0;
 const CACHE_TTL_MS = 45 * 1000; // 45 seconds memory cache for lightning-fast loads
+
+const MONTH_INDEX = {
+    jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+    jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11
+};
+
+function parseOrderDateUtcDayMs(dateStr) {
+    const raw = String(dateStr || '').trim();
+    if (!raw) return null;
+    const m = raw.match(/^(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$/);
+    if (m) {
+        const mo = MONTH_INDEX[m[2].toLowerCase()];
+        if (mo !== undefined) {
+            return Date.UTC(parseInt(m[3], 10), mo, parseInt(m[1], 10));
+        }
+    }
+    const parsed = Date.parse(raw);
+    if (!Number.isNaN(parsed)) {
+        const d = new Date(parsed + (5.5 * 60 * 60 * 1000));
+        return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    }
+    return null;
+}
+
+function emptyProductSellingSummary() {
+    const emptyPeriod = (label) => ({
+        label,
+        ordersCount: 0,
+        totalUnits: 0,
+        totalRevenue: 0,
+        distinctProducts: 0,
+        top3SharePct: 0,
+        topProduct: null,
+        products: []
+    });
+    return {
+        periods: {
+            all: emptyPeriod('All Orders'),
+            '30d': emptyPeriod('Last 30 Days'),
+            '7d': emptyPeriod('Last 7 Days')
+        }
+    };
+}
+
+function computeProductSellingStats(ordersRows = [], stockProductsRows = []) {
+    if (!ordersRows.length || !stockProductsRows.length) {
+        return emptyProductSellingSummary();
+    }
+
+    const nowIst = new Date(Date.now() + (5.5 * 60 * 60 * 1000));
+    const todayUtcMs = Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate());
+    const cutoff30dMs = todayUtcMs - (29 * 86400000);
+    const cutoff7dMs = todayUtcMs - (6 * 86400000);
+
+    const prodMetaById = new Map();
+    for (const p of stockProductsRows) {
+        prodMetaById.set(Number(p.id), {
+            id: Number(p.id),
+            name: String(p.name || ''),
+            category: String(p.category || 'General'),
+            sellingPrice: Math.round(Number(p.selling_price || 0) * 100) / 100,
+            currentQty: Number(p.current_qty || 0)
+        });
+    }
+
+    const createBucket = (label) => ({ label, ordersCount: 0, totalUnits: 0, totalRevenue: 0, map: new Map() });
+    const buckets = {
+        all: createBucket('All Orders'),
+        '30d': createBucket('Last 30 Days'),
+        '7d': createBucket('Last 7 Days')
+    };
+
+    for (const order of ordersRows) {
+        const status = String(order.dispatch_status || 'PENDING').toUpperCase();
+        if (status === 'RETURNED') continue;
+
+        const { resolved } = resolveOrderItemsList(order.items_json, stockProductsRows);
+        if (!resolved || resolved.length === 0) continue;
+
+        const dayMs = parseOrderDateUtcDayMs(order.order_date);
+        const activeBuckets = [buckets.all];
+        if (dayMs !== null && dayMs >= cutoff30dMs) activeBuckets.push(buckets['30d']);
+        if (dayMs !== null && dayMs >= cutoff7dMs) activeBuckets.push(buckets['7d']);
+
+        for (const b of activeBuckets) {
+            b.ordersCount += 1;
+        }
+
+        const seenProdInOrder = new Set();
+        for (const item of resolved) {
+            const prodId = Number(item.stock_product_id);
+            const qty = Math.max(0, Number(item.qty || 0));
+            if (!prodId || qty <= 0) continue;
+
+            const meta = prodMetaById.get(prodId) || {
+                id: prodId,
+                name: String(item.name || ''),
+                category: 'General',
+                sellingPrice: 0,
+                currentQty: 0
+            };
+            const isFirstForOrder = !seenProdInOrder.has(prodId);
+            seenProdInOrder.add(prodId);
+            const itemRevenue = Math.round(meta.sellingPrice * qty);
+
+            for (const b of activeBuckets) {
+                b.totalUnits += qty;
+                b.totalRevenue += itemRevenue;
+                let entry = b.map.get(prodId);
+                if (!entry) {
+                    entry = {
+                        id: meta.id,
+                        name: meta.name,
+                        category: meta.category,
+                        sellingPrice: meta.sellingPrice,
+                        currentQty: meta.currentQty,
+                        units: 0,
+                        ordersCount: 0,
+                        revenue: 0
+                    };
+                    b.map.set(prodId, entry);
+                }
+                entry.units += qty;
+                entry.revenue += itemRevenue;
+                if (isFirstForOrder) entry.ordersCount += 1;
+            }
+        }
+    }
+
+    const periods = {};
+    for (const [key, b] of Object.entries(buckets)) {
+        const totalUnits = b.totalUnits;
+        const ranked = Array.from(b.map.values())
+            .sort((a, c) => (c.units - a.units) || (c.ordersCount - a.ordersCount) || (c.revenue - a.revenue))
+            .map((p, idx) => ({
+                ...p,
+                rank: idx + 1,
+                sharePct: totalUnits > 0 ? Number(((p.units / totalUnits) * 100).toFixed(1)) : 0
+            }));
+        const top3SharePct = Number(
+            ranked.slice(0, 3).reduce((acc, p) => acc + p.sharePct, 0).toFixed(1)
+        );
+        periods[key] = {
+            label: b.label,
+            ordersCount: b.ordersCount,
+            totalUnits,
+            totalRevenue: Math.round(b.totalRevenue),
+            distinctProducts: ranked.length,
+            top3SharePct,
+            topProduct: ranked[0] || null,
+            products: ranked.slice(0, 25)
+        };
+    }
+
+    return { periods };
+}
 
 async function getDashboardAnalytics(forceRefresh = false) {
     const nowMs = Date.now();
@@ -17,9 +174,14 @@ async function getDashboardAnalytics(forceRefresh = false) {
     }
 
     try {
-        // Parallel queries to eliminate round-trip network lag
-        const [consignmentsRes, statesRes, totalsRes] = await Promise.all([
-            db.query(`
+        // Reuse a single pooled Supabase Session client instead of opening multiple concurrent connections
+        let consignmentsRes, statesRes, totalsRes;
+        let stockProductsRows = [];
+        let ordersItemsRows = [];
+
+        const client = await db.connectWithRetry();
+        try {
+            consignmentsRes = await client.query(`
                 SELECT 
                     c.id,
                     c.consignment_no,
@@ -32,8 +194,8 @@ async function getDashboardAnalytics(forceRefresh = false) {
                 GROUP BY c.id, c.consignment_no, c.title, c.dispatch_date, c.created_at
                 ORDER BY c.created_at DESC
                 LIMIT 15
-            `),
-            db.query(`
+            `);
+            statesRes = await client.query(`
                 SELECT 
                     UPPER(TRIM(COALESCE(cp.state, pin.state))) as state_name,
                     COUNT(*) as count
@@ -43,16 +205,33 @@ async function getDashboardAnalytics(forceRefresh = false) {
                 GROUP BY UPPER(TRIM(COALESCE(cp.state, pin.state)))
                 ORDER BY count DESC
                 LIMIT 15
-            `),
-            db.query(`
+            `);
+            totalsRes = await client.query(`
                 SELECT 
                     (SELECT COUNT(*) FROM consignment_parcels) as total_dispatched,
                     (SELECT COUNT(*) FROM consignments) as total_consignments,
                     (SELECT COUNT(*) FROM orders_master) as total_orders,
                     (SELECT COUNT(*) FROM orders_master WHERE UPPER(tracking_no) LIKE '%SHOP%') as total_shop_pickup,
                     (SELECT COUNT(*) FROM customers) as total_customers
-            `)
-        ]);
+            `);
+            try {
+                const stockRes = await client.query(`
+                    SELECT id, name, category, pack_size, selling_price, pv, current_qty, aliases_json, is_combo, combo_items_json
+                    FROM stock_products
+                    WHERE is_active = TRUE
+                `);
+                stockProductsRows = stockRes.rows || [];
+                const ordRes = await client.query(`
+                    SELECT id, order_date, dispatch_status, items_json
+                    FROM orders_master
+                `);
+                ordersItemsRows = ordRes.rows || [];
+            } catch (prodErr) {
+                console.warn("⚠️ Product Selling Analytics Skipped:", prodErr.message);
+            }
+        } finally {
+            client.release();
+        }
 
         // Reference dates for Today and Yesterday in 'DD Mon YYYY' format
         const now = new Date();
@@ -124,6 +303,8 @@ async function getDashboardAnalytics(forceRefresh = false) {
             parcels_count: parseInt(c.parcels_count || '0', 10)
         }));
 
+        const productSelling = computeProductSellingStats(ordersItemsRows, stockProductsRows);
+
         const result = {
             success: true,
             today: {
@@ -144,7 +325,8 @@ async function getDashboardAnalytics(forceRefresh = false) {
             },
             dailyTrend,
             stateDistribution,
-            recentConsignments
+            recentConsignments,
+            productSelling
         };
 
         cachedAnalytics = result;
@@ -161,7 +343,8 @@ async function getDashboardAnalytics(forceRefresh = false) {
             totals: { totalDispatched: 0, totalConsignments: 0, totalOrders: 0, totalShopPickup: 0, totalCustomers: 0, totalStates: 0 },
             dailyTrend: [],
             stateDistribution: [],
-            recentConsignments: []
+            recentConsignments: [],
+            productSelling: emptyProductSellingSummary()
         };
     }
 }
