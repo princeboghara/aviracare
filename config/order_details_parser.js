@@ -35,8 +35,8 @@ function extractInputValue(block, fieldName) {
     const tagRegex = new RegExp(`<input[^>]*data-f=["']${fieldName}["'][^>]*>`, 'i');
     const tagMatch = block.match(tagRegex);
     if (!tagMatch) return '';
-    const valMatch = tagMatch[0].match(/value=["']([^"']*)["']/i);
-    return valMatch ? decodeHtmlEntities(valMatch[1]) : '';
+    const valMatch = tagMatch[0].match(/value=(?:"([^"]*)"|'([^']*)')/i);
+    return valMatch ? decodeHtmlEntities((valMatch[1] ?? valMatch[2]) || '') : '';
 }
 
 /**
@@ -165,7 +165,9 @@ function parsePrintBillsHtml(html) {
             }
         }
 
-        // Extract Buyer (0) & Consignee (1) phone/address/state/pincode as fallback
+        // Extract Buyer (0) & Consignee (1) name/phone/address/state/pincode as fallback
+        const names = [...block.matchAll(/Name\s*:\s*<\/td>\s*<td>\s*<b>([^<]*)<\/b>/gi)]
+            .map(m => decodeHtmlEntities(m[1]));
         const phones = [...block.matchAll(/Phone\s*:\s*<\/td>\s*<td>\s*<b>([^<]*)<\/b>/gi)]
             .map(m => decodeHtmlEntities(m[1]));
         const addresses = [...block.matchAll(/Address\s*:\s*<\/td>\s*<td>\s*<b>([^<]*)<\/b>/gi)]
@@ -181,6 +183,7 @@ function parsePrintBillsHtml(html) {
             order_no: orderNo,
             invoice_no: invoiceNo,
             items,
+            name: pickPreferConsignee(names),
             phone: pickPreferConsignee(phones),
             address: pickPreferConsignee(addresses),
             state: pickPreferConsignee(states),
@@ -193,7 +196,7 @@ function parsePrintBillsHtml(html) {
 
 /**
  * Parses Avira label HTML (/label or /print-labels) into a Map keyed by order_no (and avg_order_id fallback).
- * Extracts mobile, pincode, address, city, state.
+ * Extracts recipient name, mobile, pincode, address, city, state.
  */
 function parsePrintLabelsHtml(html) {
     const byOrderNo = new Map();
@@ -207,6 +210,9 @@ function parsePrintLabelsHtml(html) {
         const ordMatch = block.match(/Order\s+(ORD-[0-9]+)/i) || block.match(/(ORD-[0-9]+)/i);
         const orderNo = ordMatch ? ordMatch[1].trim().toUpperCase() : null;
 
+        const name =
+            extractInputValue(block, 'ContactName') ||
+            decodeHtmlEntities(block.match(/data-to="name"[^>]*>([^<]*)/i)?.[1] || '');
         const mobile =
             extractInputValue(block, 'ContactMobile') ||
             decodeHtmlEntities(block.match(/data-to="mob"[^>]*>\s*Mob:\s*([^<]+)/i)?.[1] || '');
@@ -221,6 +227,7 @@ function parsePrintLabelsHtml(html) {
         const parsed = {
             avg_order_id: avgOrderId,
             order_no: orderNo,
+            name: name.trim(),
             mobile: mobile.trim(),
             pincode: pincode.trim(),
             address: address.trim(),

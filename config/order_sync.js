@@ -366,7 +366,7 @@ class AviraOrderSyncBot {
     }
 
     /**
-     * 📦 Fetches Invoice (items/qty) & Label (mobile/pincode/address) in fast batches for given orders.
+     * 📦 Fetches Invoice (items/qty) & Label (name/mobile/pincode/address) in fast batches for given orders.
      */
     async enrichOrdersBatch(orderRows, onProgress = null, { startPct = 82, endPct = 98 } = {}) {
         const targets = (orderRows || []).filter(r => r.order_no && r.avg_order_id);
@@ -406,6 +406,7 @@ class AviraOrderSyncBot {
                 const bill = billsMap.get(ordNo) || {};
                 const lbl = labelsByOrd.get(ordNo) || labelsByAvgId.get(String(row.avg_order_id)) || {};
 
+                const name = (lbl.name || bill.name || '').trim();
                 const mobile = (lbl.mobile || bill.phone || '').trim();
                 const pincode = (lbl.pincode || bill.pincode || '').trim();
                 const address = (lbl.address || bill.address || '').trim();
@@ -414,15 +415,16 @@ class AviraOrderSyncBot {
                 const invoiceNo = (bill.invoice_no || '').trim();
                 const itemsJson = JSON.stringify(bill.items || []);
 
-                const off = valueRows.length * 8;
-                values.push(ordNo, invoiceNo, mobile, pincode, address, city, state, itemsJson);
-                valueRows.push(`($${off + 1}, $${off + 2}, $${off + 3}, $${off + 4}, $${off + 5}, $${off + 6}, $${off + 7}, $${off + 8}::jsonb)`);
+                const off = valueRows.length * 9;
+                values.push(ordNo, name, invoiceNo, mobile, pincode, address, city, state, itemsJson);
+                valueRows.push(`($${off + 1}, $${off + 2}, $${off + 3}, $${off + 4}, $${off + 5}, $${off + 6}, $${off + 7}, $${off + 8}, $${off + 9}::jsonb)`);
             });
 
             if (valueRows.length > 0) {
                 await pool.query(`
                     UPDATE orders_master AS om
-                    SET invoice_no = COALESCE(NULLIF(v.invoice_no, ''), om.invoice_no),
+                    SET name = COALESCE(NULLIF(v.name, ''), om.name),
+                        invoice_no = COALESCE(NULLIF(v.invoice_no, ''), om.invoice_no),
                         mobile = COALESCE(NULLIF(v.mobile, ''), om.mobile),
                         pincode = COALESCE(NULLIF(v.pincode, ''), om.pincode),
                         address = COALESCE(NULLIF(v.address, ''), om.address),
@@ -433,9 +435,19 @@ class AviraOrderSyncBot {
                             ELSE COALESCE(om.items_json, '[]'::jsonb)
                         END,
                         details_synced_at = NOW()
-                    FROM (VALUES ${valueRows.join(', ')}) AS v(order_no, invoice_no, mobile, pincode, address, city, state, items_json)
-                    WHERE om.order_no = v.order_no
+                    FROM (VALUES ${valueRows.join(', ')}) AS v(order_no, name, invoice_no, mobile, pincode, address, city, state, items_json)
+                    WHERE UPPER(TRIM(om.order_no)) = v.order_no
                 `, values);
+
+                await pool.query(`
+                    UPDATE main_database AS mb
+                    SET name = v.name
+                    FROM (VALUES ${valueRows.join(', ')}) AS v(order_no, name, invoice_no, mobile, pincode, address, city, state, items_json)
+                    WHERE UPPER(TRIM(mb.order_no)) = v.order_no
+                      AND v.name != ''
+                      AND COALESCE(mb.name, '') != v.name
+                `, values);
+
                 enrichedCount += valueRows.length;
             }
 
@@ -444,7 +456,7 @@ class AviraOrderSyncBot {
                 const percent = Math.round(startPct + ratio * (endPct - startPct));
                 onProgress({
                     step: 'enriching',
-                    message: `Fetched items, mobile & pincode for ${enrichedCount}/${targets.length} orders...`,
+                    message: `Fetched label name, items, mobile & pincode for ${enrichedCount}/${targets.length} orders...`,
                     percent
                 });
             }
@@ -523,9 +535,9 @@ class AviraOrderSyncBot {
     }
 
     /**
-     * 🔄 Backfills missing item/mobile/pincode details for Pending (or All) orders.
+     * 🔄 Backfills missing label name/item/mobile/pincode details for Pending (or All) orders.
      */
-    async syncMissingOrderDetails({ scope = 'pending', limit = 0, onProgress = null } = {}) {
+    async syncMissingOrderDetails({ scope = 'pending', limit = 0, force = false, onProgress = null } = {}) {
         if (this.isSyncing) {
             const msg = 'Another sync process is already running. Please wait a moment.';
             if (onProgress) onProgress({ step: 'error', message: msg, error: msg });
@@ -536,7 +548,7 @@ class AviraOrderSyncBot {
         try {
             await db.ensureOrdersV2Schema();
             if (onProgress) {
-                onProgress({ step: 'start', mode: 'details', message: 'Checking orders missing items, mobile or pincode...', percent: 5 });
+                onProgress({ step: 'start', mode: 'details', message: 'Checking orders missing label name, items, mobile or pincode...', percent: 5 });
             }
 
             const scopeFilter = scope === 'all' ? '' : `AND COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`;
@@ -554,9 +566,11 @@ class AviraOrderSyncBot {
             }
 
             const limitClause = limit > 0 ? `LIMIT ${parseInt(limit, 10)}` : '';
-            const detailsCondition = scope === 'all'
-                ? `(details_synced_at IS NULL OR COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED'))`
-                : `COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`;
+            const detailsCondition = force
+                ? '1 = 1'
+                : (scope === 'all'
+                    ? `(details_synced_at IS NULL OR COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED'))`
+                    : `COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`);
             const targetRes = await pool.query(`
                 SELECT order_no, avg_order_id
                 FROM orders_master
@@ -569,7 +583,7 @@ class AviraOrderSyncBot {
 
             if (targetRes.rows.length === 0) {
                 if (onProgress) {
-                    onProgress({ step: 'done', mode: 'details', message: 'All target orders already have items, mobile & pincode synced!', percent: 100 });
+                    onProgress({ step: 'done', mode: 'details', message: 'All target orders already have label name, items, mobile & pincode synced!', percent: 100 });
                 }
                 return { success: true, enrichedCount: 0, message: 'All target orders are already enriched.' };
             }
@@ -579,7 +593,7 @@ class AviraOrderSyncBot {
                 onProgress({
                     step: 'done',
                     mode: 'details',
-                    message: `Synced items, mobile & pincode for ${enrichedCount} orders!`,
+                    message: `Synced label name, items, mobile & pincode for ${enrichedCount} orders!`,
                     totalNewAdded: enrichedCount,
                     percent: 100
                 });
@@ -704,7 +718,7 @@ class AviraOrderSyncBot {
 
             if (toEnrich.length > 0) {
                 if (onProgress) {
-                    onProgress({ step: 'enriching', message: `Fetching Pincode, Mobile, Items & Qty for ${toEnrich.length} orders...`, percent: 76 });
+                    onProgress({ step: 'enriching', message: `Fetching Label Name, Pincode, Mobile, Items & Qty for ${toEnrich.length} orders...`, percent: 76 });
                 }
                 await this.enrichOrdersBatch(toEnrich, onProgress, { startPct: 78, endPct: 98 });
             }

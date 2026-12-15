@@ -195,7 +195,7 @@
                     <!-- Start Packing (1-by-1 Pending Packing Mode) -->
                     <button type="button" id="btnStartPacking"
                             class="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs py-2 px-4 rounded-xl shadow-xs transition-all cursor-pointer"
-                            title="Pack Pending orders one-by-one on screen with Item Name &amp; Qty">
+                            title="Pack Pending orders one-by-one on screen with Order ID, Customer Name &amp; Item Name/Qty">
                         <i class="fa-solid fa-box-open text-xs"></i>
                         <span>Start Packing</span>
                     </button>
@@ -214,10 +214,10 @@
                         </button>
                     </div>
 
-                    <!-- Sync Pending Details (for older Pending orders missing items/mobile/pincode) -->
+                    <!-- Sync Pending Details (for older Pending orders missing label name/items/mobile/pincode) -->
                     <button type="button" id="btnSyncDetailsPending"
                             class="inline-flex items-center gap-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs py-2 px-3.5 rounded-xl transition-all cursor-pointer"
-                            title="Fetches Item Name, Qty, Mobile & Pincode for older Pending orders that do not have details yet">
+                            title="Fetches Label Name, Item Name, Qty, Mobile & Pincode for Pending/Waiting/Returned orders">
                         <i class="fa-solid fa-boxes-stacked text-xs"></i>
                         <span>Sync Pending Details</span>
                     </button>
@@ -225,7 +225,7 @@
                     <!-- Sync New Orders -->
                     <button type="button" id="btnSyncNew"
                             class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2 px-4 rounded-xl shadow-xs transition-all cursor-pointer"
-                            title="Fetches brand-new orders from Avira Global into Pending Dispatch along with Item Name, Qty, Mobile & Pincode">
+                            title="Fetches brand-new orders from Avira Global into Pending Dispatch along with Label Name, Item Name, Qty, Mobile & Pincode">
                         <i class="fa-solid fa-bolt text-xs"></i>
                         <span>Sync New Orders</span>
                     </button>
@@ -615,9 +615,14 @@
     <!-- 📦 Native <dialog>: Clean Minimal 1-by-1 Pending Packing View -->
     <dialog id="packingModeDialog" class="v2-dialog v2-dialog--lg" closedby="any" aria-labelledby="packCustomerName">
         <div class="bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            <!-- Minimal Header: Customer Name Only + Close -->
+            <!-- Minimal Header: Order ID + Customer Name + Close -->
             <div class="px-5 sm:px-6 py-4 bg-white border-b border-slate-200 flex items-start justify-between gap-4">
-                <h1 id="packCustomerName" class="text-2xl sm:text-3xl font-black text-slate-900 leading-tight break-words" style="text-wrap: balance;">—</h1>
+                <div class="min-w-0 space-y-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="packOrderId" class="inline-flex items-center font-mono text-sm sm:text-base font-black text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-lg tracking-wide">—</span>
+                    </div>
+                    <h1 id="packCustomerName" class="text-2xl sm:text-3xl font-black text-slate-900 leading-tight break-words" style="text-wrap: balance;">—</h1>
+                </div>
                 <button type="button" data-dialog-close="packingModeDialog" class="pack-close-btn min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 flex items-center justify-center text-xl font-black flex-shrink-0 cursor-pointer" aria-label="Close">&times;</button>
             </div>
 
@@ -1603,7 +1608,7 @@
             startLiveStream('/admin/api/order-sync-stream?mode=new', { title: 'Syncing New Orders', modeLabel: 'NEW ORDERS' });
         });
         document.getElementById('btnSyncDetailsPending')?.addEventListener('click', () => {
-            startLiveStream('/admin/api/orders-v2/sync-details-stream?scope=pending', { title: 'Syncing Missing Details (Items, Mobile, PIN)', modeLabel: 'DETAILS' });
+            startLiveStream('/admin/api/orders-v2/sync-details-stream?scope=pending', { title: 'Syncing Details (Label Name, Items, Mobile, PIN)', modeLabel: 'DETAILS' });
         });
         document.getElementById('btnSyncCompleteDone')?.addEventListener('click', async () => {
             const syncDialog = document.getElementById('syncProgressDialog');
@@ -1686,6 +1691,7 @@
             const ord = packingQueue[packingIndex];
             const items = parseItemsArray(ord.items_json);
 
+            document.getElementById('packOrderId').textContent = (ord.order_no || '').trim() || ('#' + ord.id);
             document.getElementById('packCustomerName').textContent = decodeEntityText(ord.name || '—');
 
             const listEl = document.getElementById('packItemsChecklist');

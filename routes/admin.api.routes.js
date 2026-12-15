@@ -1188,11 +1188,11 @@ async function saveParcelEntryToConsignment(item, explicitConsignmentId = null, 
     const pv = item.pv !== undefined && item.pv !== null ? String(item.pv).trim() : '';
     const amount = item.amount !== undefined && item.amount !== null ? String(item.amount).trim() : '';
 
-    // Always prefer Order Slip mobile & pincode from orders_master when this parcel is linked to an order
+    // Always prefer Order Slip name, mobile & pincode from orders_master when this parcel is linked to an order
     let slipRow = preloadedSlipRow;
     if (slipRow === undefined && order_no) {
         const slipRes = await db.query(
-            `SELECT NULLIF(TRIM(mobile), '') AS mobile, NULLIF(TRIM(pincode), '') AS pincode, city, state, address, items_json
+            `SELECT NULLIF(TRIM(name), '') AS name, NULLIF(TRIM(mobile), '') AS mobile, NULLIF(TRIM(pincode), '') AS pincode, city, state, address, items_json
              FROM orders_master
              WHERE UPPER(TRIM(order_no)) = $1
              LIMIT 1`,
@@ -1201,7 +1201,7 @@ async function saveParcelEntryToConsignment(item, explicitConsignmentId = null, 
         slipRow = slipRes.rows[0] || null;
     }
 
-    const name = decodeBasicHtmlEntities(item.name || '').toUpperCase();
+    const name = decodeBasicHtmlEntities(slipRow?.name || item.name || '').toUpperCase();
     const rawMobile = slipRow?.mobile || item.mobile || '';
     const mobile = String(rawMobile).replace(/[^0-9]/g, '').slice(-10) || String(rawMobile).trim();
     const rawPin = slipRow?.pincode || item.pincode || '';
@@ -1235,7 +1235,8 @@ async function saveParcelEntryToConsignment(item, explicitConsignmentId = null, 
             INSERT INTO main_database (order_no, member_id, name, order_date, pv, amount, tracking, consignment_id, delivery_status, destination, pincode)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', $9, $10)
             ON CONFLICT (order_no) DO UPDATE
-            SET tracking = EXCLUDED.tracking,
+            SET name = COALESCE(NULLIF(EXCLUDED.name, ''), main_database.name),
+                tracking = EXCLUDED.tracking,
                 consignment_id = COALESCE(EXCLUDED.consignment_id, main_database.consignment_id),
                 destination = COALESCE(NULLIF(EXCLUDED.destination, ''), main_database.destination),
                 pincode = COALESCE(NULLIF(EXCLUDED.pincode, ''), main_database.pincode);
@@ -1348,6 +1349,7 @@ router.post('/save-consignment-batch', async (req, res) => {
             requestedOrdNos.length > 0
                 ? db.query(`
                     SELECT UPPER(TRIM(order_no)) AS order_no,
+                           NULLIF(TRIM(name), '') AS name,
                            NULLIF(TRIM(mobile), '') AS mobile,
                            NULLIF(TRIM(pincode), '') AS pincode,
                            city, state, address, items_json
@@ -3986,9 +3988,10 @@ router.post('/orders-v2/link-with-order', async (req, res) => {
     }
 });
 
-// 📡 V2: Live Stream to Fetch Missing Items, Mobile & Pincode in Batches
+// 📡 V2: Live Stream to Fetch Missing Label Name, Items, Mobile & Pincode in Batches
 router.get('/orders-v2/sync-details-stream', async (req, res) => {
     const scope = req.query.scope === 'all' ? 'all' : 'pending';
+    const force = req.query.force === '1' || req.query.force === 'true';
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -4003,10 +4006,10 @@ router.get('/orders-v2/sync-details-stream', async (req, res) => {
         } catch (e) {}
     };
 
-    sendEvent({ step: 'init', message: `Starting ${scope.toUpperCase()} order details enrichment (Items, Qty, Mobile, Pincode)...`, percent: 3 });
+    sendEvent({ step: 'init', message: `Starting ${scope.toUpperCase()} order details enrichment (Label Name, Items, Qty, Mobile, Pincode)...`, percent: 3 });
 
     try {
-        await orderSyncBot.syncMissingOrderDetails({ scope, onProgress: sendEvent });
+        await orderSyncBot.syncMissingOrderDetails({ scope, force, onProgress: sendEvent });
     } catch (err) {
         sendEvent({ step: 'error', message: err.message, error: err.message, percent: 100 });
     } finally {
@@ -4018,7 +4021,8 @@ router.post('/orders-v2/sync-details', async (req, res) => {
     try {
         const scope = req.body?.scope === 'all' ? 'all' : 'pending';
         const limit = parseInt(req.body?.limit || '0', 10) || 0;
-        const result = await orderSyncBot.syncMissingOrderDetails({ scope, limit });
+        const force = req.body?.force === true || req.body?.force === '1' || req.body?.force === 'true';
+        const result = await orderSyncBot.syncMissingOrderDetails({ scope, limit, force });
         return res.json(result);
     } catch (err) {
         return res.status(500).json({ success: false, msg: err.message });

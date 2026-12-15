@@ -472,7 +472,7 @@ async function enrichRowsWithPincodes(rows) {
 }
 
 /**
- * Fetches consignment parcels in 1 SQL round-trip with Order Slip (orders_master) mobile & pincode prioritized
+ * Fetches consignment parcels in 1 SQL round-trip with Order Slip (orders_master) name, mobile & pincode prioritized
  * over parcel/member fallbacks, and resolves Address Line 1, City & State from `pincodes`.
  */
 async function getConsignmentParcelsResolved(consignmentId, { asc = false } = {}) {
@@ -480,6 +480,7 @@ async function getConsignmentParcelsResolved(consignmentId, { asc = false } = {}
     const orderDir = asc ? 'ASC' : 'DESC';
     const res = await queryWithRetry(`
         SELECT p.*,
+               COALESCE(NULLIF(UPPER(TRIM(om.name)), ''), p.name, '') AS name,
                r.resolved_mobile AS mobile,
                r.resolved_pin AS pincode,
                COALESCE(NULLIF(UPPER(TRIM(pc.address)), ''), p.address, '') AS address,
