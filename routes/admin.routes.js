@@ -109,46 +109,6 @@ router.get('/tracking', checkAdmin, (req, res) => {
     res.render('admin/tracking');
 });
 
-// 🚚 Admin Live Tracking Hub (India Post Integration)
-router.get('/live-tracking', checkAdmin, async (req, res) => {
-    try {
-        const indiaPostBot = require('../config/indiapost_sync');
-        const dbResult = await db.query(`
-            SELECT 
-                sr_no, member_id, name, order_date, pv, amount, tracking,
-                delivery_status, destination, booked_date, delivery_date, last_sync_time
-            FROM main_database 
-            WHERE tracking IS NOT NULL AND tracking != '' AND tracking != 'PENDING'
-            ORDER BY sr_no DESC
-        `);
-
-        const statsResult = await db.query(`
-            SELECT 
-                COUNT(*) as total,
-                COUNT(*) FILTER (WHERE LOWER(delivery_status) LIKE '%delivered%') as delivered,
-                COUNT(*) FILTER (WHERE LOWER(delivery_status) LIKE '%transit%') as in_transit,
-                COUNT(*) FILTER (WHERE LOWER(delivery_status) LIKE '%dispatch%') as dispatched,
-                COUNT(*) FILTER (WHERE delivery_status IS NULL OR LOWER(delivery_status) LIKE '%pending%') as pending
-            FROM main_database
-            WHERE tracking IS NOT NULL AND tracking != '' AND tracking != 'PENDING'
-        `);
-
-        const botStatus = indiaPostBot.getStatus();
-        res.render('admin/live_tracking', {
-            consignments: dbResult.rows,
-            stats: statsResult.rows[0],
-            botStatus
-        });
-    } catch (err) {
-        console.error("Fetch Live Tracking Error:", err);
-        res.render('admin/live_tracking', {
-            consignments: [],
-            stats: { total: 0, delivered: 0, in_transit: 0, dispatched: 0, pending: 0 },
-            botStatus: null
-        });
-    }
-});
-
 // 📋 Shared Renderer for Separate Order Section Pages
 async function renderOrdersSectionPage(req, res, activeSection = 'PENDING') {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
