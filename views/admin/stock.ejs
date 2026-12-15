@@ -152,6 +152,19 @@
             background: #eff6ff;
         }
 
+        @container (width >= 680px) {
+            .stk-table--sticky-col thead th:first-child {
+                inset-inline-start: 0;
+                z-index: 4;
+            }
+            .stk-table--sticky-col tbody th[scope="row"] {
+                position: sticky;
+                inset-inline-start: 0;
+                z-index: 2;
+                box-shadow: 1px 0 0 #e2e8f0;
+            }
+        }
+
         .num-cell {
             text-align: right;
             font-variant-numeric: tabular-nums;
@@ -358,15 +371,16 @@
                         </search>
 
                         <div tabindex="0" role="region" aria-label="Live Stock Table" class="stk-table-wrap">
-                            <table class="stk-table">
+                            <table class="stk-table stk-table--sticky-col">
                                 <thead>
                                     <tr>
                                         <th scope="col">Product &amp; SKU</th>
                                         <th scope="col">Category</th>
                                         <th scope="col" class="num-col">Selling Price</th>
-                                        <th scope="col" class="num-col">PV</th>
                                         <th scope="col" class="num-col">Last Cost</th>
                                         <th scope="col" class="num-col">Physical Qty</th>
+                                        <th scope="col" class="num-col">MRP Value</th>
+                                        <th scope="col" class="num-col">Cost Value</th>
                                         <th scope="col" class="num-col">Reserved</th>
                                         <th scope="col" class="num-col">Free Stock</th>
                                         <th scope="col" class="num-col">30d Sold</th>
@@ -404,7 +418,6 @@
                                     <tr>
                                         <th scope="col">Product Name &amp; SKU</th>
                                         <th scope="col" class="num-col">Selling Price</th>
-                                        <th scope="col" class="num-col">PV</th>
                                         <th scope="col" class="num-col">Current Physical</th>
                                         <th scope="col">New Opening / Count Qty</th>
                                         <th scope="col">Low Alert Limit</th>
@@ -757,7 +770,7 @@
 
             const tbody = document.getElementById('liveStockTbody');
             if (list.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="11" class="py-8 text-center text-slate-400 font-bold">No matching products found.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="12" class="py-8 text-center text-slate-400 font-bold">No matching products found.</td></tr>';
                 return;
             }
 
@@ -784,9 +797,10 @@
                             </th>
                             <td class="font-bold text-purple-700" data-label="Category">${escapeHtml(p.category || 'COMBO')}</td>
                             <td class="num-cell" data-label="Selling Price">${formatInr(p.selling_price)}</td>
-                            <td class="num-cell text-indigo-700" data-label="PV">${p.pv}</td>
-                            <td class="num-cell text-slate-400" data-label="Last Cost">—</td>
+                            <td class="num-cell text-slate-600" data-label="Last Cost">${p.last_cost_price !== null ? formatInr(p.last_cost_price) : '—'}</td>
                             <td class="num-cell font-black text-purple-800" data-label="Can Build">${capPhys} <span class="text-[10px] font-semibold">kits</span></td>
+                            <td class="num-cell text-slate-400" data-label="MRP Value" title="Component SKUs counted individually">—</td>
+                            <td class="num-cell text-slate-400" data-label="Cost Value" title="Component SKUs counted individually">—</td>
                             <td class="num-cell text-slate-400" data-label="Reserved">Split</td>
                             <td class="num-cell font-black text-purple-800" data-label="Avail Kits">${capAvail}</td>
                             <td class="num-cell text-slate-400" data-label="30d Sold">—</td>
@@ -797,6 +811,13 @@
                 }
                 const availCls = p.available_qty > 0 ? 'text-emerald-700' : (p.available_qty < 0 ? 'text-rose-700' : 'text-slate-600');
                 const daysTag = p.days_left !== null ? `<span class="block text-[10px] text-slate-400">~${p.days_left}d left</span>` : '';
+                const positiveQty = p.current_qty > 0 ? p.current_qty : 0;
+                const mrpVal = (p.mrp_value !== undefined && p.mrp_value !== null)
+                    ? p.mrp_value
+                    : (positiveQty * (p.selling_price || 0));
+                const costVal = p.cost_value !== undefined
+                    ? p.cost_value
+                    : (p.last_cost_price !== null ? positiveQty * p.last_cost_price : null);
                 return `
                     <tr>
                         <th scope="row" class="text-left">
@@ -805,9 +826,10 @@
                         </th>
                         <td class="font-semibold text-slate-600" data-label="Category">${escapeHtml(p.category || '—')}</td>
                         <td class="num-cell" data-label="Selling Price">${formatInr(p.selling_price)}</td>
-                        <td class="num-cell text-indigo-700" data-label="PV">${p.pv}</td>
                         <td class="num-cell text-slate-600" data-label="Last Cost">${p.last_cost_price !== null ? formatInr(p.last_cost_price) : '—'}</td>
                         <td class="num-cell text-slate-900 font-black" data-label="Physical Qty">${p.current_qty}</td>
+                        <td class="num-cell text-slate-900" data-label="MRP Value">${formatInr(mrpVal)}</td>
+                        <td class="num-cell text-emerald-700" data-label="Cost Value">${costVal !== null ? formatInr(costVal) : '—'}</td>
                         <td class="num-cell text-amber-700" data-label="Reserved">${p.reserved_qty > 0 ? p.reserved_qty : '0'}</td>
                         <td class="num-cell font-black ${availCls}" data-label="Free Stock">${p.available_qty}</td>
                         <td class="num-cell text-slate-600" data-label="30d Sold">${p.sold_30d}${daysTag}</td>
@@ -833,7 +855,6 @@
                         <span class="text-[10px] font-mono text-slate-400">${escapeHtml(p.avg_sku)}</span>
                     </th>
                     <td class="num-cell" data-label="Price">${formatInr(p.selling_price)}</td>
-                    <td class="num-cell text-indigo-700" data-label="PV">${p.pv}</td>
                     <td class="num-cell font-black text-slate-700" data-label="Current Qty">${p.current_qty}</td>
                     <td data-label="New Opening Qty">
                         <input type="number" step="1" data-field="qty" data-orig="${p.current_qty}" value="${p.current_qty}" class="stk-input w-28 text-right tabular-nums">

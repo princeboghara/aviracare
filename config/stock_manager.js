@@ -105,8 +105,45 @@ function extractBaseOrderItemName(rawProductName) {
 }
 
 /**
- * Parses Avira Global /AVGControl/products HTML rows, keeping ONLY single tracked products
- * (excluding combos like "12 Products Combo"). Extracts Name, Selling Price, PV, SKU, and Pack Size.
+ * Parses Avira Global /AVGControl/costmap HTML dropdown to map Avira Product ID & Name -> CostPrice.
+ * Costs of 0 or empty values are returned as null so unset items remain blank.
+ */
+function parseAviraGlobalCostMapHtml(html) {
+    const selectBlock = String(html || '').match(/<select[^>]*class="av-select av-cm__pick"[\s\S]*?<\/select>/i)?.[0] || '';
+    const optMatches = [...selectBlock.matchAll(/<option\s+value="([^"]*)"(?:\s+data-cost="([^"]*)")?[^>]*>([\s\S]*?)<\/option>/gi)];
+    const costById = new Map();
+    const costByNameCounts = new Map();
+    const costByName = new Map();
+
+    for (const m of optMatches) {
+        const id = String(m[1] || '').trim();
+        if (!id) continue;
+        const parsedCost = parseCleanNumber(m[2], 0);
+        const cost = parsedCost > 0 ? parsedCost : null;
+        const rawLabel = decodeAllHtmlEntities(stripTags(m[3] || ''))
+            .replace(/\s*\(cost\s+[^)]*\)\s*$/i, '')
+            .replace(/^\[Combo\]\s*/i, '')
+            .trim();
+
+        costById.set(id, cost);
+        if (rawLabel) {
+            const k = normalizeKey(rawLabel);
+            costByNameCounts.set(k, (costByNameCounts.get(k) || 0) + 1);
+            costByName.set(k, cost);
+        }
+    }
+
+    // Drop ambiguous duplicate names so name fallback never picks the wrong pack size
+    for (const [k, cnt] of costByNameCounts.entries()) {
+        if (cnt > 1) costByName.delete(k);
+    }
+
+    return { costById, costByName };
+}
+
+/**
+ * Parses Avira Global /AVGControl/products HTML rows, extracting single products and combos
+ * along with Avira Product ID, Name, Selling Price, PV, SKU, and Pack Size.
  */
 function parseAviraGlobalProductsHtml(html) {
     const tbody = String(html || '').match(/<tbody[\s\S]*?<\/tbody>/i)?.[0] || '';
@@ -117,6 +154,7 @@ function parseAviraGlobalProductsHtml(html) {
         const tds = tr.match(/<td[\s\S]*?<\/td>/gi) || [];
         if (tds.length < 7) continue;
 
+        const avgProductId = tr.match(/href="\/AVGControl\/products\?edit=(\d+)/i)?.[1] || '';
         const boldName = decodeAllHtmlEntities(stripTags(tds[1].match(/<b[^>]*>([\s\S]*?)<\/b>/i)?.[1] || ''));
         const subMeta = decodeAllHtmlEntities(stripTags(tds[1].match(/<div[^>]*>([\s\S]*?)<\/div>/i)?.[1] || ''));
         const category = decodeAllHtmlEntities(stripTags(tds[2]));
@@ -139,6 +177,7 @@ function parseAviraGlobalProductsHtml(html) {
             : [];
 
         parsed.push({
+            avgProductId,
             avgSku,
             baseName: boldName,
             packSize,
@@ -164,6 +203,7 @@ function parseAviraGlobalProductsHtml(html) {
             ? `${item.baseName} (${item.packSize})`
             : item.baseName;
         return {
+            avgProductId: item.avgProductId,
             avgSku: item.avgSku,
             name: displayName,
             baseName: item.baseName,
@@ -179,35 +219,54 @@ function parseAviraGlobalProductsHtml(html) {
 }
 
 /**
- * Syncs Name, Selling Price, PV, SKU, and Pack Size of Avira Global products into stock_products.
+ * Syncs Name, Selling Price, PV, SKU, Pack Size, and Cost Price of Avira Global products into stock_products.
  * Preserves local opening/current stock by default unless importStock=true is passed explicitly.
+ * Fills unset last_cost_price automatically, or overwrites non-zero costs when importCost=true.
  */
-async function syncProductsFromAviraGlobal({ importStock = false, actor = 'admin' } = {}) {
+async function syncProductsFromAviraGlobal({ importStock = false, importCost = false, actor = 'admin' } = {}) {
     await db.ensureStockSchema();
-    const html = await orderSyncBot.fetchWithAuth('/AVGControl/products');
+    const [html, costmapHtml] = await Promise.all([
+        orderSyncBot.fetchWithAuth('/AVGControl/products'),
+        orderSyncBot.fetchWithAuth('/AVGControl/costmap').catch(err => {
+            console.warn('⚠️ Avira costmap fetch warning:', err.message);
+            return '';
+        })
+    ]);
     const items = parseAviraGlobalProductsHtml(html);
 
     if (items.length === 0) {
         throw new Error('No individual products parsed from /AVGControl/products.');
     }
 
+    const { costById, costByName } = parseAviraGlobalCostMapHtml(costmapHtml);
+
     let addedCount = 0;
     let updatedCount = 0;
+    let costUpdatedCount = 0;
     const stockImportEntries = [];
 
     const client = await db.connectWithRetry();
     try {
         await client.query('BEGIN');
         for (const item of items) {
+            const aviraCost = (item.avgProductId && costById.has(item.avgProductId))
+                ? costById.get(item.avgProductId)
+                : (costByName.get(normalizeKey(item.baseName)) ?? costByName.get(normalizeKey(item.name)) ?? null);
+
+            const costConflictSql = importCost
+                ? 'COALESCE(EXCLUDED.last_cost_price, stock_products.last_cost_price)'
+                : 'COALESCE(stock_products.last_cost_price, EXCLUDED.last_cost_price)';
+
             const res = await client.query(`
-                INSERT INTO stock_products (avg_sku, name, category, pack_size, selling_price, pv, is_combo, combo_items_json, opening_qty, current_qty, synced_at, updated_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 0, 0, NOW(), NOW())
+                INSERT INTO stock_products (avg_sku, name, category, pack_size, selling_price, pv, last_cost_price, is_combo, combo_items_json, opening_qty, current_qty, synced_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 0, 0, NOW(), NOW())
                 ON CONFLICT (avg_sku) DO UPDATE SET
                     name = EXCLUDED.name,
                     category = EXCLUDED.category,
                     pack_size = EXCLUDED.pack_size,
                     selling_price = EXCLUDED.selling_price,
                     pv = EXCLUDED.pv,
+                    last_cost_price = ${costConflictSql},
                     is_combo = EXCLUDED.is_combo,
                     combo_items_json = CASE
                         WHEN jsonb_array_length(EXCLUDED.combo_items_json) > 0 THEN EXCLUDED.combo_items_json
@@ -215,12 +274,13 @@ async function syncProductsFromAviraGlobal({ importStock = false, actor = 'admin
                     END,
                     synced_at = NOW(),
                     updated_at = NOW()
-                RETURNING id, (xmax = 0) AS inserted
-            `, [item.avgSku, item.name, item.category, item.packSize, item.sellingPrice, item.pv, Boolean(item.isCombo), JSON.stringify(item.comboItems || [])]);
+                RETURNING id, (xmax = 0) AS inserted, last_cost_price
+            `, [item.avgSku, item.name, item.category, item.packSize, item.sellingPrice, item.pv, aviraCost, Boolean(item.isCombo), JSON.stringify(item.comboItems || [])]);
 
             const row = res.rows[0];
             if (row?.inserted) addedCount++;
             else updatedCount++;
+            if (aviraCost !== null && row?.last_cost_price !== null) costUpdatedCount++;
 
             if (importStock && row?.id && !item.isCombo && item.aviraStock !== null) {
                 stockImportEntries.push({
@@ -249,10 +309,11 @@ async function syncProductsFromAviraGlobal({ importStock = false, actor = 'admin
         totalFetched: items.length,
         addedCount,
         updatedCount,
+        costUpdatedCount,
         stockUpdatedCount,
         msg: importStock
             ? `Imported stock for ${stockUpdatedCount} SKUs from Avira Global (${items.length} products synced).`
-            : `Synced ${items.length} products from Avira Global (${addedCount} new, ${updatedCount} updated; Opening Stock preserved).`
+            : `Synced ${items.length} products from Avira Global (${addedCount} new, ${updatedCount} updated, ${costUpdatedCount} costs synced; Opening Stock preserved).`
     };
 }
 
@@ -1135,6 +1196,10 @@ async function getStockOverview() {
             totalReservedUnits = parseCleanNumber(totalReservedUnits + reserved, 0);
         }
 
+        const positivePhysical = physical > 0 ? physical : 0;
+        const mrpValue = !p.is_combo ? parseCleanNumber(positivePhysical * sellingPrice, 0) : null;
+        const costValue = !p.is_combo && costPrice !== null ? parseCleanNumber(positivePhysical * costPrice, 0) : null;
+
         return {
             ...p,
             selling_price: sellingPrice,
@@ -1142,6 +1207,8 @@ async function getStockOverview() {
             last_cost_price: costPrice,
             opening_qty: openingQty,
             current_qty: physical,
+            mrp_value: mrpValue,
+            cost_value: costValue,
             reserved_qty: reserved,
             available_qty: available,
             pending_orders_count: pendingOrderCountMap.get(p.id)?.size || 0,
@@ -1214,6 +1281,7 @@ module.exports = {
     SHIPPED_ACTIVE_STATUSES,
     UNSHIPPED_RESERVED_STATUSES,
     parseAviraGlobalProductsHtml,
+    parseAviraGlobalCostMapHtml,
     syncProductsFromAviraGlobal,
     resolveOrderItemToStockProduct,
     resolveOrderItemsList,

@@ -4766,8 +4766,10 @@ router.get('/stock/overview', async (req, res) => {
 router.post('/stock/sync-products', async (req, res) => {
     try {
         const importStock = Boolean(req.body?.importStock);
+        const importCost = Boolean(req.body?.importCost);
         const result = await stockManager.syncProductsFromAviraGlobal({
             importStock,
+            importCost,
             actor: req.session?.adminUser || 'admin'
         });
         const overview = await stockManager.getStockOverview();
@@ -4900,10 +4902,11 @@ router.get('/stock/export', async (req, res) => {
             { header: 'Pack Size', key: 'pack_size', width: 18 },
             { header: 'Category', key: 'category', width: 18 },
             { header: 'Selling Price (₹)', key: 'selling_price', width: 16 },
-            { header: 'PV', key: 'pv', width: 10 },
             { header: 'Cost Rate (₹)', key: 'last_cost_price', width: 14 },
             { header: 'Opening Qty', key: 'opening_qty', width: 13 },
             { header: 'Physical Qty', key: 'current_qty', width: 13 },
+            { header: 'MRP Value (₹)', key: 'mrp_value', width: 15 },
+            { header: 'Cost Value (₹)', key: 'cost_value', width: 15 },
             { header: 'Reserved (Pending)', key: 'reserved_qty', width: 17 },
             { header: 'Available Free Qty', key: 'available_qty', width: 17 },
             { header: 'Low Alert Limit', key: 'low_stock_threshold', width: 14 },
@@ -4912,7 +4915,9 @@ router.get('/stock/export', async (req, res) => {
         styleHead(wsCatalog, 'FF064E3B');
         (overview.products || []).forEach(p => wsCatalog.addRow({
             ...p,
-            last_cost_price: p.last_cost_price !== null ? p.last_cost_price : ''
+            last_cost_price: p.last_cost_price !== null ? p.last_cost_price : '',
+            mrp_value: p.mrp_value !== null && p.mrp_value !== undefined ? p.mrp_value : '',
+            cost_value: p.cost_value !== null && p.cost_value !== undefined ? p.cost_value : ''
         }));
 
         const wsPick = workbook.addWorksheet('Dispatch Picking List');
