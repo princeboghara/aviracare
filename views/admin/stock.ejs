@@ -152,6 +152,17 @@
             background: #eff6ff;
         }
 
+        .stk-table tfoot td,
+        .stk-table tfoot th {
+            padding: 0.65rem 0.6rem;
+            border-top: 2px solid #cbd5e1;
+            background: #f1f5f9;
+            color: #0f172a;
+            font-weight: 900;
+            vertical-align: middle;
+            white-space: nowrap;
+        }
+
         @container (width >= 680px) {
             .stk-table--sticky-col thead th:first-child {
                 inset-inline-start: 0;
@@ -162,6 +173,17 @@
                 inset-inline-start: 0;
                 z-index: 2;
                 box-shadow: 1px 0 0 #e2e8f0;
+            }
+            .stk-table tfoot {
+                position: sticky;
+                inset-block-end: 0;
+                z-index: 3;
+            }
+            .stk-table--sticky-col tfoot th[scope="row"] {
+                position: sticky;
+                inset-inline-start: 0;
+                z-index: 4;
+                box-shadow: 1px 0 0 #cbd5e1;
             }
         }
 
@@ -190,6 +212,7 @@
             .stk-table,
             .stk-table thead,
             .stk-table tbody,
+            .stk-table tfoot,
             .stk-table tr,
             .stk-table th,
             .stk-table td {
@@ -197,27 +220,33 @@
                 width: 100%;
             }
             .stk-table thead { display: none; }
-            .stk-table tbody tr {
+            .stk-table tbody tr,
+            .stk-table tfoot tr {
                 border: 1px solid #cbd5e1;
                 border-radius: 0.75rem;
                 margin: 0.6rem;
                 width: calc(100% - 1.2rem);
                 overflow: hidden;
             }
-            .stk-table tbody td {
+            .stk-table tbody td,
+            .stk-table tfoot td {
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
                 gap: 0.75rem;
                 text-align: right;
             }
-            .stk-table tbody td::before {
+            .stk-table tbody td::before,
+            .stk-table tfoot td::before {
                 content: attr(data-label);
                 font-weight: 800;
                 font-size: 0.68rem;
                 text-transform: uppercase;
                 color: #64748b;
                 text-align: left;
+            }
+            .stk-table tfoot td.tfoot-empty {
+                display: none;
             }
         }
     </style>
@@ -389,6 +418,7 @@
                                     </tr>
                                 </thead>
                                 <tbody id="liveStockTbody"></tbody>
+                                <tfoot id="liveStockTfoot"></tfoot>
                             </table>
                         </div>
                     </div>
@@ -769,8 +799,10 @@
             });
 
             const tbody = document.getElementById('liveStockTbody');
+            const tfoot = document.getElementById('liveStockTfoot');
             if (list.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="12" class="py-8 text-center text-slate-400 font-bold">No matching products found.</td></tr>';
+                if (tfoot) tfoot.innerHTML = '';
                 return;
             }
 
@@ -782,6 +814,14 @@
                 OUT_OF_STOCK: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-700 border border-slate-300">Zero Stock</span>',
                 SHORTAGE: '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">Shortage</span>'
             };
+
+            let sumPhysicalQty = 0;
+            let sumMrpValue = 0;
+            let sumCostValue = 0;
+            let sumReservedQty = 0;
+            let sumFreeQty = 0;
+            let sumSold30d = 0;
+            let singleSkuCount = 0;
 
             tbody.innerHTML = list.map(p => {
                 if (p.is_combo) {
@@ -818,6 +858,15 @@
                 const costVal = p.cost_value !== undefined
                     ? p.cost_value
                     : (p.last_cost_price !== null ? positiveQty * p.last_cost_price : null);
+
+                singleSkuCount++;
+                sumPhysicalQty += Number(p.current_qty || 0);
+                sumMrpValue += Number(mrpVal || 0);
+                if (costVal !== null) sumCostValue += Number(costVal || 0);
+                sumReservedQty += Number(p.reserved_qty || 0);
+                sumFreeQty += Number(p.available_qty || 0);
+                sumSold30d += Number(p.sold_30d || 0);
+
                 return `
                     <tr>
                         <th scope="row" class="text-left">
@@ -841,6 +890,27 @@
                     </tr>
                 `;
             }).join('');
+
+            if (tfoot) {
+                tfoot.innerHTML = singleSkuCount > 0 ? `
+                    <tr>
+                        <th scope="row" class="text-left uppercase tracking-wide text-xs">
+                            Total <span class="text-[10px] font-bold text-slate-500 normal-case">(${singleSkuCount} SKUs)</span>
+                        </th>
+                        <td class="tfoot-empty text-slate-400" data-label="Category">—</td>
+                        <td class="tfoot-empty num-cell text-slate-400" data-label="Selling Price">—</td>
+                        <td class="tfoot-empty num-cell text-slate-400" data-label="Last Cost">—</td>
+                        <td class="num-cell text-slate-900" data-label="Physical Qty">${new Intl.NumberFormat('en-IN').format(sumPhysicalQty)}</td>
+                        <td class="num-cell text-slate-900" data-label="MRP Value">${formatInr(sumMrpValue)}</td>
+                        <td class="num-cell text-emerald-700" data-label="Cost Value">${formatInr(sumCostValue)}</td>
+                        <td class="num-cell text-amber-700" data-label="Reserved">${new Intl.NumberFormat('en-IN').format(sumReservedQty)}</td>
+                        <td class="num-cell ${sumFreeQty < 0 ? 'text-rose-700' : 'text-emerald-700'}" data-label="Free Stock">${new Intl.NumberFormat('en-IN').format(sumFreeQty)}</td>
+                        <td class="num-cell text-slate-700" data-label="30d Sold">${new Intl.NumberFormat('en-IN').format(sumSold30d)}</td>
+                        <td class="tfoot-empty text-slate-400" data-label="Status">—</td>
+                        <td class="tfoot-empty text-right text-slate-400" data-label="Actions">—</td>
+                    </tr>
+                ` : '';
+            }
         }
 
         function renderOpeningGrid() {

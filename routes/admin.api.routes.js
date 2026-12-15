@@ -4913,12 +4913,33 @@ router.get('/stock/export', async (req, res) => {
             { header: 'Status', key: 'stock_status', width: 14 }
         ];
         styleHead(wsCatalog, 'FF064E3B');
-        (overview.products || []).forEach(p => wsCatalog.addRow({
-            ...p,
-            last_cost_price: p.last_cost_price !== null ? p.last_cost_price : '',
-            mrp_value: p.mrp_value !== null && p.mrp_value !== undefined ? p.mrp_value : '',
-            cost_value: p.cost_value !== null && p.cost_value !== undefined ? p.cost_value : ''
-        }));
+        let expOpen = 0, expPhys = 0, expMrp = 0, expCost = 0, expRes = 0, expFree = 0;
+        (overview.products || []).forEach(p => {
+            wsCatalog.addRow({
+                ...p,
+                last_cost_price: p.last_cost_price !== null ? p.last_cost_price : '',
+                mrp_value: p.mrp_value !== null && p.mrp_value !== undefined ? p.mrp_value : '',
+                cost_value: p.cost_value !== null && p.cost_value !== undefined ? p.cost_value : ''
+            });
+            if (!p.is_combo) {
+                expOpen += Number(p.opening_qty || 0);
+                expPhys += Number(p.current_qty || 0);
+                expMrp += Number(p.mrp_value || 0);
+                expCost += Number(p.cost_value || 0);
+                expRes += Number(p.reserved_qty || 0);
+                expFree += Number(p.available_qty || 0);
+            }
+        });
+        const totalRow = wsCatalog.addRow({
+            name: 'TOTAL',
+            opening_qty: expOpen,
+            current_qty: expPhys,
+            mrp_value: Math.round((expMrp + Number.EPSILON) * 100) / 100,
+            cost_value: Math.round((expCost + Number.EPSILON) * 100) / 100,
+            reserved_qty: expRes,
+            available_qty: expFree
+        });
+        totalRow.font = { bold: true };
 
         const wsPick = workbook.addWorksheet('Dispatch Picking List');
         wsPick.columns = [
