@@ -14,10 +14,7 @@ module.exports = async (req, res) => {
 
     let cleanRaw = '';
     try {
-        let rawId = req.query.id || req.query.track || req.query.trackingid || req.body?.track || req.body?.trackingid || req.body?.id || '';
-        if (!rawId && req.params?.id) {
-            rawId = req.params.id;
-        }
+        let rawId = req.params?.id || req.query?.id || req.query?.track || req.query?.trackingid || req.body?.track || req.body?.trackingid || req.body?.member_id || req.body?.id || '';
         if (!rawId) {
             const pathParts = (req.path || '').split('/').filter(Boolean);
             const lastPart = pathParts[pathParts.length - 1];
@@ -32,7 +29,7 @@ module.exports = async (req, res) => {
             return res.status(400).json({ error: 'Please provide a valid Member ID or Tracking Number' });
         }
 
-        // Generate smart search variants (e.g. 726340, AV726340)
+        // Generate smart search variants (e.g. 726340, AV726340) and optional 10-digit mobile match
         let withAv = cleanRaw;
         let withoutAv = cleanRaw;
         if (cleanRaw.startsWith('AV')) {
@@ -40,19 +37,74 @@ module.exports = async (req, res) => {
         } else if (/^\d+$/.test(cleanRaw)) {
             withAv = 'AV' + cleanRaw;
         }
+        const digitsOnly = cleanRaw.replace(/[^0-9]/g, '');
+        const mobileLast10 = (/^\+?[0-9]{10,13}$/.test(cleanRaw) && digitsOnly.length >= 10)
+            ? digitsOnly.slice(-10)
+            : '';
 
         const querySql = `
-            SELECT m.sr_no, m.member_id, m.name, m.order_date, m.pv, m.amount, m.tracking,
-                   c.mobile, c.city, c.state, c.pincode
-            FROM main_database m
-            LEFT JOIN consignment_parcels c ON (m.tracking IS NOT NULL AND m.tracking != '' AND m.tracking = c.tracking)
-            WHERE UPPER(TRIM(m.member_id)) IN ($1, $2)
-               OR UPPER(TRIM(m.tracking)) IN ($1, $2)
-               OR (c.mobile IS NOT NULL AND TRIM(c.mobile) IN ($1, $2))
-            ORDER BY m.sr_no DESC
+            WITH matched_orders AS (
+                SELECT
+                    om.id,
+                    om.order_no,
+                    om.member_id,
+                    om.name,
+                    om.order_date,
+                    om.pv,
+                    om.amount,
+                    om.dispatch_status,
+                    CASE
+                        WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) IN ('PENDING', 'WAITING') THEN ''
+                        ELSE COALESCE(
+                            NULLIF(TRIM(om.tracking_no), ''),
+                            NULLIF(TRIM(ot.tracking_no), ''),
+                            NULLIF(TRIM(cp_ord.tracking), ''),
+                            CASE WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) = 'SHOPPY' THEN 'SHOP PICKUP' ELSE '' END
+                        )
+                    END AS resolved_tracking,
+                    COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(cp_ord.mobile), ''), NULLIF(TRIM(cust.mobile), ''), '') AS resolved_mobile,
+                    COALESCE(NULLIF(TRIM(om.city), ''), NULLIF(TRIM(cp_ord.city), ''), '') AS resolved_city,
+                    COALESCE(NULLIF(TRIM(om.state), ''), NULLIF(TRIM(cp_ord.state), ''), '') AS resolved_state,
+                    COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(cp_ord.pincode), ''), '') AS resolved_pincode
+                FROM orders_master om
+                LEFT JOIN customers cust
+                    ON (om.member_id IS NOT NULL AND TRIM(om.member_id) != '' AND UPPER(TRIM(cust.member_id)) = UPPER(TRIM(om.member_id)))
+                LEFT JOIN order_trackings ot
+                    ON (om.order_no IS NOT NULL AND TRIM(om.order_no) != '' AND UPPER(TRIM(ot.order_no)) = UPPER(TRIM(om.order_no)) AND ot.tracking_no IS NOT NULL AND TRIM(ot.tracking_no) != '')
+                LEFT JOIN LATERAL (
+                    SELECT tracking, mobile, city, state, pincode
+                    FROM consignment_parcels cp
+                    WHERE om.order_no IS NOT NULL AND TRIM(om.order_no) != '' AND UPPER(TRIM(cp.order_no)) = UPPER(TRIM(om.order_no))
+                    ORDER BY cp.id DESC
+                    LIMIT 1
+                ) cp_ord ON true
+            )
+            SELECT
+                id,
+                order_no,
+                member_id,
+                name,
+                order_date,
+                pv,
+                amount,
+                dispatch_status,
+                resolved_tracking AS tracking,
+                resolved_mobile AS mobile,
+                resolved_city AS city,
+                resolved_state AS state,
+                resolved_pincode AS pincode
+            FROM matched_orders
+            WHERE UPPER(TRIM(COALESCE(member_id, ''))) IN ($1, $2)
+               OR REPLACE(UPPER(TRIM(COALESCE(order_no, ''))), '-', '') IN ($1, $2)
+               OR UPPER(TRIM(COALESCE(resolved_tracking, ''))) IN ($1, $2)
+               OR (resolved_tracking LIKE 'WITH%' AND UPPER(COALESCE((regexp_match(resolved_tracking, '\\(([A-Za-z0-9]+)\\)'))[1], '')) IN ($1, $2))
+               OR ($3 != '' AND RIGHT(regexp_replace(COALESCE(resolved_mobile, ''), '[^0-9]', '', 'g'), 10) = $3)
+            ORDER BY
+                CASE WHEN order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(order_no FROM 5) AS INTEGER) ELSE 0 END DESC,
+                id DESC
         `;
 
-        const result = await db.query(querySql, [withAv, withoutAv]);
+        const result = await db.query(querySql, [withAv, withoutAv, mobileLast10]);
 
         if (!result.rows || result.rows.length === 0) {
             const timeTaken = Date.now() - startTime;
@@ -63,16 +115,18 @@ module.exports = async (req, res) => {
         const first = result.rows[0];
         const memberName = first.name || 'Valued Member';
 
-        // Deduplicate and group unique parcels (by tracking and order_date)
+        // Deduplicate and group unique orders/parcels
         const uniqueOrders = [];
         const seen = new Set();
         for (const row of result.rows) {
             const tr = (row.tracking || '').trim().toUpperCase();
             const od = (row.order_date || '').trim();
-            const key = `${tr}_${od}`;
+            const ordNo = (row.order_no || '').trim().toUpperCase();
+            const key = ordNo || `${tr}_${od}`;
             if (!seen.has(key)) {
                 seen.add(key);
                 uniqueOrders.push({
+                    order_no: ordNo,
                     order_date: od || 'Recent',
                     tracking: tr || 'Pending Dispatch',
                     pv: row.pv || '0',

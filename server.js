@@ -78,7 +78,7 @@ app.use((req, res, next) => {
 // 🚀 Register Modular Route Handlers
 const trackingApiHandler = require('./api/tracking');
 
-app.all(['/api/tracking', '/api/tracking/:id', '/v1/api/data/tracking/:id'], (req, res) => {
+app.all(['/api/tracking', '/api/tracking/:id', '/v1/api/data/tracking', '/v1/api/data/tracking/:id'], (req, res) => {
     if (req.params.id) req.query.id = req.params.id;
     return trackingApiHandler(req, res);
 });
