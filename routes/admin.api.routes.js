@@ -7,30 +7,16 @@ const ExcelJS = require('exceljs');
 const db = require('../db');
 const { checkAdmin } = require('../middleware/auth');
 const { upload, uploadPdf, memoryUpload } = require('../config/multer');
-const { getModel, scanParcelLabel, extractBillInvoice } = require('../config/ai');
 const { uploadFile, deleteCloudinaryFile } = require('../config/cloudinary');
 const orderSyncBot = require('../config/order_sync');
+const avgTrackingBot = require('../config/avg_tracking_push_bot');
+const analysisBot = require('../config/analysis_bot');
+const indiaPostBot = require('../config/indiapost_bot');
 const stockManager = require('../config/stock_manager');
 const logger = require('../config/logger');
 
 // Protect all admin APIs with checkAdmin
 router.use(checkAdmin);
-
-// 🔍 1. AI Parcel Label Scanner with Multi-Model & Multi-Key Cascade
-router.post('/scan-ai-label', memoryUpload.single('labelImage'), async (req, res) => {
-    try {
-        if (!req.file) return res.status(400).json({ success: false, msg: 'No image uploaded' });
-
-        const result = await scanParcelLabel(req.file.buffer, req.file.mimetype);
-        return res.json(result);
-    } catch (err) {
-        console.error("AI Scan API Error:", err);
-        return res.json({ 
-            success: false, 
-            msg: err.message || 'AI scanning error. Please try again.' 
-        });
-    }
-});
 
 // 🔄 2. Match Confirm DB Mapping
 router.get('/match-confirm-db', async (req, res) => {
@@ -308,6 +294,9 @@ async function propagateTrackingToWithOrdersBatch(parentEntries = [], { deferSto
     if (!deferStockSync && stockOrders.length > 0) {
         await stockManager.syncStockForOrdersBatch({ orders: stockOrders });
     }
+    if (stockOrders.length > 0) {
+        await avgTrackingBot.enqueueOrderNos(stockOrders.map(s => s.orderNo)).catch(() => {});
+    }
     return stockOrders;
 }
 
@@ -382,6 +371,7 @@ async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPat
     if (!deferStockSync) {
         await stockManager.syncStockForOrdersBatch({ orders: stockOrders });
     }
+    await avgTrackingBot.enqueueOrderNos(stockOrders.map(s => s.orderNo)).catch(() => {});
     return stockOrders;
 }
 
@@ -552,6 +542,9 @@ router.post('/update-order/:id', async (req, res) => {
                     returnCondition: req.body?.returnCondition || 'PENDING_REVIEW',
                     note: (statusNote || '').trim()
                 });
+                if (cleanTracking) {
+                    await avgTrackingBot.enqueueOrderNos([updatedOrder.order_no]).catch(() => {});
+                }
             }
         }
 
@@ -726,6 +719,7 @@ router.post('/bulk-shoppee-orders', async (req, res) => {
                 ...childStockOrders
             ];
             await stockManager.syncStockForOrdersBatch({ orders: stockOrders });
+            await avgTrackingBot.enqueueOrderNos(stockOrders.map(s => s.orderNo)).catch(() => {});
         }
 
         const allOrders = await getOrdersMasterWithTracking();
@@ -1154,18 +1148,6 @@ router.get('/search-members', async (req, res) => {
         });
     } catch (err) {
         console.error("Member search error:", err);
-        res.status(500).json({ success: false, msg: err.message });
-    }
-});
-
-// 🔄 5.3 Trigger Live Customer / Member Directory Sync
-router.post('/sync-customers', async (req, res) => {
-    try {
-        const customerSyncBot = require('../config/customer_sync');
-        const syncResult = await customerSyncBot.syncMembers();
-        res.json({ success: true, ...syncResult });
-    } catch (err) {
-        console.error("Customer sync error:", err);
         res.status(500).json({ success: false, msg: err.message });
     }
 });
@@ -2412,9 +2394,10 @@ router.post('/restart-server', async (req, res) => {
 
         // Safely pause background bots
         try {
-            const orderSyncBot = require('../config/order_sync');
-            if (orderSyncBot && typeof orderSyncBot.stopBackgroundBot === 'function') {
-                orderSyncBot.stopBackgroundBot();
+            for (const bot of [orderSyncBot, avgTrackingBot, analysisBot, indiaPostBot]) {
+                if (bot && typeof bot.stopBackgroundBot === 'function') {
+                    bot.stopBackgroundBot();
+                }
             }
         } catch (e) {
             console.warn('Bot stop notice during restart:', e.message);
@@ -2580,191 +2563,6 @@ router.delete('/delete-combo/:id', async (req, res) => {
         res.json({ success: true, msg: "કોમ્બો ડેટાબેઝમાંથી ડિલીટ થયો!", combos: result.rows });
     } catch (err) {
         console.error("Delete Combo Error:", err);
-        res.json({ success: false, msg: err.message });
-    }
-});
-
-// =============================================================
-// 📥 PROCESS BILLS API (AI VISION INVOICE EXTRACTION & COMBO BREAKUP)
-// =============================================================
-
-// 35. Process uploaded bills
-router.post('/process-bills', upload.array('billFiles', 25), async (req, res) => {
-    try {
-        if (!req.files || req.files.length === 0) {
-            return res.json({ success: false, msg: "કૃપા કરીને ફાઇલ સિલેક્ટ કરો!" });
-        }
-
-        // Read optional custom starting invoice number
-        const startInvoiceNo = req.body.customInvoiceNo ? parseInt(req.body.customInvoiceNo.trim()) : NaN;
-        const rawInvoiceStr = req.body.customInvoiceNo ? req.body.customInvoiceNo.trim() : '';
-
-        const comboRes = await db.query('SELECT * FROM combo_presets');
-        const comboList = comboRes.rows || [];
-
-        // Parallel processing of each bill
-        const filePromises = req.files.map(async (file, idx) => {
-            let extractedData = {};
-
-            try {
-                let fileBuffer;
-                if (file.buffer) {
-                    fileBuffer = file.buffer;
-                } else if (file.path && fs.existsSync(file.path)) {
-                    fileBuffer = fs.readFileSync(file.path);
-                } else {
-                    throw new Error("File buffer or path not accessible");
-                }
-
-                extractedData = await extractBillInvoice(fileBuffer, file.mimetype || 'application/pdf');
-            } catch (aiErr) {
-                console.error("AI Extraction Error:", aiErr.message);
-                extractedData = {
-                    invoice_no: "",
-                    invoice_date: new Date().toLocaleDateString('en-GB'),
-                    buyer_name: file.originalname.replace(/\.[^/.]+$/, ""),
-                    buyer_id: "",
-                    raw_items: []
-                };
-            }
-
-            // Incremental Numbering for Multiple Files
-            let finalInvoiceNo = extractedData.invoice_no || "";
-            if (!isNaN(startInvoiceNo)) {
-                finalInvoiceNo = String(startInvoiceNo + idx);
-            } else if (rawInvoiceStr !== '') {
-                finalInvoiceNo = req.files.length > 1 ? `${rawInvoiceStr}-${idx + 1}` : rawInvoiceStr;
-            }
-
-            // Process Product Items (Combos Breakup + Single Products)
-            let finalProductsList = [];
-            let srNoCounter = 1;
-            let totalBillAmount = 0;
-            let totalBillPv = 0;
-
-            const extractedItems = extractedData.raw_items || [];
-
-            for (let rawIt of extractedItems) {
-                const itemProdName = (rawIt.product || "").toLowerCase().trim();
-
-                let matchedCombo = comboList.find(c => {
-                    const dbComboName = (c.combo_name || "").toLowerCase().trim();
-                    return itemProdName.includes(dbComboName) || dbComboName.includes(itemProdName);
-                });
-
-                if (matchedCombo) {
-                    let subProducts = typeof matchedCombo.products === 'string' 
-                        ? JSON.parse(matchedCombo.products) 
-                        : matchedCombo.products;
-
-                    subProducts.forEach(subP => {
-                        const subNet = parseFloat(subP.net_amt) || 0;
-                        const subPv = parseInt(subP.pv) || 0;
-                        const subOfferPv = parseInt(subP.offer_pv) || 0;
-
-                        finalProductsList.push({
-                            sr: srNoCounter++,
-                            product: subP.product,
-                            hsn: subP.hsn || "30045090",
-                            qty: parseInt(subP.qty) || 1,
-                            rate: parseFloat(subP.rate) || 0,
-                            pv: subPv,
-                            offer_pv: subOfferPv,
-                            discount: parseFloat(subP.discount) || 0,
-                            offer_discount: parseFloat(subP.offer_discount) || 0,
-                            taxable_val: parseFloat(subP.taxable_val) || 0,
-                            gst_pct: parseFloat(subP.gst_pct) || 18,
-                            gst_amt: parseFloat(subP.gst_amt) || 0,
-                            net_amt: subNet
-                        });
-
-                        totalBillAmount += subNet;
-                        totalBillPv += (subPv + subOfferPv);
-                    });
-                } else {
-                    const singleNet = parseFloat((rawIt.net_amt || 0).toString().replace(/,/g, '')) || 0;
-                    const singlePv = parseInt((rawIt.pv || 0).toString().replace(/,/g, '')) || 0;
-                    const singleOfferPv = parseInt((rawIt.offer_pv || 0).toString().replace(/,/g, '')) || 0;
-
-                    finalProductsList.push({
-                        sr: srNoCounter++,
-                        product: (rawIt.product || "PRODUCT").toUpperCase().trim(),
-                        hsn: rawIt.hsn || "30045090",
-                        qty: parseInt(rawIt.qty) || 1,
-                        rate: parseFloat(rawIt.rate) || 0,
-                        pv: singlePv,
-                        offer_pv: singleOfferPv,
-                        discount: parseFloat(rawIt.discount) || 0,
-                        offer_discount: parseFloat(rawIt.offer_discount) || 0,
-                        taxable_val: parseFloat(rawIt.taxable_val) || 0,
-                        gst_pct: parseFloat(rawIt.gst_pct) || 18,
-                        gst_amt: parseFloat(rawIt.gst_amt) || 0,
-                        net_amt: singleNet
-                    });
-
-                    totalBillAmount += singleNet;
-                    totalBillPv += (singlePv + singleOfferPv);
-                }
-            }
-
-            const rawComboNameSummary = extractedItems.map(i => i.product).join(', ');
-
-            const insertQuery = `
-                INSERT INTO bill_history 
-                (invoice_no, invoice_date, buyer_name, buyer_id, buyer_address, buyer_phone, buyer_state, buyer_state_code, buyer_pincode, buyer_gstin,
-                 consignee_name, consignee_address, consignee_phone, consignee_state, consignee_state_code, consignee_pincode, consignee_gstin,
-                 raw_combo_name, items, total_amount, total_pv)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
-                RETURNING *;
-            `;
-
-            const dbRes = await db.query(insertQuery, [
-                finalInvoiceNo,
-                extractedData.invoice_date || "",
-                extractedData.buyer_name || "",
-                extractedData.buyer_id || "",
-                extractedData.buyer_address || "",
-                extractedData.buyer_phone || "",
-                extractedData.buyer_state || "",
-                extractedData.buyer_state_code || "",
-                extractedData.buyer_pincode || "",
-                extractedData.buyer_gstin || "",
-                extractedData.consignee_name || "",
-                extractedData.consignee_address || "",
-                extractedData.consignee_phone || "",
-                extractedData.consignee_state || "",
-                extractedData.consignee_state_code || "",
-                extractedData.consignee_pincode || "",
-                extractedData.consignee_gstin || "",
-                rawComboNameSummary || "",
-                JSON.stringify(finalProductsList),
-                totalBillAmount.toFixed(2),
-                totalBillPv
-            ]);
-
-            // Clean temporary file if exists on disk
-            if (file.path && fs.existsSync(file.path)) {
-                try { fs.unlinkSync(file.path); } catch(e){}
-            }
-
-            return dbRes.rows[0];
-        });
-
-        await Promise.all(filePromises);
-
-        const allBills = await db.query(`
-            SELECT * FROM bill_history 
-            ORDER BY 
-                CASE 
-                    WHEN invoice_no ~ '^[0-9]+$' THEN CAST(invoice_no AS INTEGER)
-                    ELSE 999999
-                END ASC,
-                id ASC
-        `);
-        res.json({ success: true, msg: "બિલ સફળતાપૂર્વક કન્વર્ટ થઈ ગયા છે! 🚀", bills: allBills.rows });
-
-    } catch (err) {
-        console.error("Process Bill Error:", err);
         res.json({ success: false, msg: err.message });
     }
 });
@@ -3838,6 +3636,9 @@ router.post('/orders-v2/update-status', async (req, res) => {
                     ...childStockOrders
                 ];
                 await stockManager.syncStockForOrdersBatch({ orders: stockOrders, prefetchedItemsMap });
+                if (!isUnshippedStatus) {
+                    await avgTrackingBot.enqueueOrderNos(stockOrders.map(s => s.orderNo)).catch(() => {});
+                }
             }
         }
 
@@ -3974,6 +3775,9 @@ router.post('/orders-v2/link-with-order', async (req, res) => {
                 ]));
             }
             await Promise.all(linkOps);
+            if (parentTracking) {
+                await avgTrackingBot.enqueueOrderNos(uniqueChildren.map(c => c.order_no)).catch(() => {});
+            }
         }
 
         const updatedAll = await getOrdersMasterWithTracking();
@@ -4029,6 +3833,172 @@ router.post('/orders-v2/sync-details', async (req, res) => {
     }
 });
 
+// 🤖 V2: Avira Global Tracking Push Bot Controls (Starts PAUSED until admin enables)
+router.get('/avg-tracking-bot/status', async (req, res) => {
+    try {
+        const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
+        const status = await avgTrackingBot.getStatus({ includeLiveAudit: true, forceRefresh });
+        return res.json({ success: true, ...status });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/avg-tracking-bot/refresh-pending', async (req, res) => {
+    try {
+        const status = await avgTrackingBot.getStatus({ includeLiveAudit: true, forceRefresh: true });
+        return res.json({ success: true, ...status });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/avg-tracking-bot/toggle', async (req, res) => {
+    try {
+        const current = await avgTrackingBot.getStatus({ includeLiveAudit: false });
+        const nextEnabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !current.isBotEnabled;
+        const result = await avgTrackingBot.setBotState(nextEnabled);
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/avg-tracking-bot/set-interval', async (req, res) => {
+    try {
+        const result = await avgTrackingBot.setIntervalMinutes(req.body?.minutes);
+        return res.json(result);
+    } catch (err) {
+        return res.status(400).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/avg-tracking-bot/set-daily-time', async (req, res) => {
+    try {
+        const result = await avgTrackingBot.setDailySchedule(req.body?.dailyTime || req.body?.time || '22:00');
+        return res.json(result);
+    } catch (err) {
+        return res.status(400).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/avg-tracking-bot/run-now', async (req, res) => {
+    try {
+        const st = await avgTrackingBot.getStatus({ includeLiveAudit: false });
+        if (!st.isBotEnabled && req.body?.allowPaused !== true) {
+            return res.status(400).json({
+                success: false,
+                msg: 'Tracking Update Bot is currently PAUSED. Please start the bot first before running bulk push.'
+            });
+        }
+        if (avgTrackingBot.isPushing) {
+            return res.json({ success: false, msg: 'Tracking Update Bot is already pushing in background.' });
+        }
+        avgTrackingBot.pushAllMissingToAvira({ onlyMissingOnAvira: true }).catch((err) => {
+            console.error('On-demand tracking push error:', err);
+        });
+        return res.json({ success: true, msg: 'Tracking Update Bot sweep initiated in background.' });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// 📊 Analysis & Executive Intelligence Bot Controls (Starts PAUSED by default)
+router.get('/analysis-bot/status', async (req, res) => {
+    try {
+        const status = await analysisBot.getStatus();
+        return res.json({ success: true, status, ...status });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/analysis-bot/toggle', async (req, res) => {
+    try {
+        const current = await analysisBot.getStatus();
+        const nextEnabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !current.isBotEnabled;
+        const result = await analysisBot.setBotState(nextEnabled);
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/analysis-bot/set-interval', async (req, res) => {
+    try {
+        const result = await analysisBot.setIntervalMinutes(req.body?.minutes);
+        return res.json(result);
+    } catch (err) {
+        return res.status(400).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/analysis-bot/run-now', async (req, res) => {
+    try {
+        if (analysisBot.isRunning) {
+            return res.json({ success: false, msg: 'Analysis Bot is already running a cycle. Please wait.' });
+        }
+        analysisBot.runCycle({ trigger: 'manual' }).catch((err) => {
+            console.error('On-demand analysis bot error:', err);
+        });
+        return res.json({ success: true, msg: 'Analysis & EBITDA snapshot refresh initiated in background.' });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/avg-tracking-bot/push-single', async (req, res) => {
+    try {
+        const orderNo = String(req.body?.orderNo || req.body?.order_no || '').trim().toUpperCase();
+        if (!orderNo) {
+            return res.status(400).json({ success: false, msg: 'Order number is required.' });
+        }
+        const result = await avgTrackingBot.pushSingleOrderByNo(orderNo, {
+            verifyAfterPush: true,
+            force: Boolean(req.body?.force)
+        });
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.get('/avg-tracking-bot/push-stream', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (res.flushHeaders) res.flushHeaders();
+
+    const sendEvent = (data) => {
+        try {
+            res.write(`data: ${JSON.stringify(data)}\n\n`);
+            if (res.flush) res.flush();
+        } catch (e) {}
+    };
+
+    const st = await avgTrackingBot.getStatus();
+    if (!st.isBotEnabled && req.query.allowPaused !== '1') {
+        sendEvent({
+            step: 'error',
+            message: 'Avira Tracking Push Bot is currently PAUSED. Please start the bot first before pushing all tracking numbers.',
+            error: 'Bot is paused',
+            percent: 100
+        });
+        return res.end();
+    }
+
+    sendEvent({ step: 'init', message: 'Connected to Avira Tracking Push Bot. Preparing orders...', percent: 3 });
+
+    try {
+        await avgTrackingBot.pushAllMissingToAvira({ onProgress: sendEvent });
+    } catch (err) {
+        sendEvent({ step: 'error', message: err.message, error: err.message, percent: 100 });
+    } finally {
+        res.end();
+    }
+});
+
 // 📊 Get Dashboard Analytics (Today, Yesterday, Daily Trend, States Distribution)
 router.get('/dashboard-analytics', async (req, res) => {
     try {
@@ -4060,14 +4030,13 @@ router.post('/sync-all-orders', async (req, res) => {
 });
 
 // =========================================================================
-// 📮 INDIA POST CUSTOMER SELF SERVICE AUTOMATION ENDPOINTS
+// 📮 INDIA POST CUSTOMER SELF SERVICE AUTOMATION ENDPOINTS (v2)
 // =========================================================================
-const indiaPostBot = require('../config/indiapost_sync');
 
 // 📊 1. Get Live India Post Bot & Consignment Statistics
 router.get('/indiapost-status', async (req, res) => {
     try {
-        const botStatus = indiaPostBot.getStatus();
+        const botStatus = await indiaPostBot.getStatus();
         const countsRes = await db.query(`
             SELECT 
                 COUNT(*) as total_tracked,
@@ -4077,50 +4046,121 @@ router.get('/indiapost-status', async (req, res) => {
                 COUNT(*) FILTER (WHERE delivery_status IS NULL OR LOWER(delivery_status) LIKE '%pending%') as pending_count
             FROM main_database
             WHERE tracking IS NOT NULL AND tracking != '' AND tracking != 'PENDING'
-        `);
+        `).catch(() => ({ rows: [{}] }));
 
         res.json({
             success: true,
+            status: botStatus,
+            ...botStatus,
             bot: botStatus,
-            stats: countsRes.rows[0]
+            stats: countsRes.rows[0] || {}
         });
     } catch (err) {
         res.status(500).json({ success: false, msg: err.message });
     }
 });
 
-// ⚡ 2. Real-Time Server-Sent Events (SSE) Stream for India Post Sync
-router.get('/indiapost-live-stream', async (req, res) => {
+// 🎛️ 2. Toggle India Post Bot Start / Pause
+router.post('/indiapost-toggle', async (req, res) => {
+    try {
+        const current = await indiaPostBot.getStatus();
+        const nextEnabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !current.isBotEnabled;
+        const result = await indiaPostBot.setBotState(nextEnabled);
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// ⏱️ 3. Update India Post Bot Interval (minutes)
+router.post('/indiapost-set-interval', async (req, res) => {
+    try {
+        const result = await indiaPostBot.setIntervalMinutes(req.body?.minutes);
+        return res.json(result);
+    } catch (err) {
+        return res.status(400).json({ success: false, msg: err.message });
+    }
+});
+
+// 🗓️ 3b. Update India Post Bot Twice-Daily Fixed Times (IST)
+router.post('/indiapost-set-daily-times', async (req, res) => {
+    try {
+        const result = await indiaPostBot.setTwiceDailySchedule(
+            req.body?.time1 || '10:00',
+            req.body?.time2 || '20:00'
+        );
+        return res.json(result);
+    } catch (err) {
+        return res.status(400).json({ success: false, msg: err.message });
+    }
+});
+
+// 🚀 4. Run India Post Sync Now (Background / Async)
+router.post('/indiapost-run-now', async (req, res) => {
+    try {
+        if (indiaPostBot.isSyncing) {
+            return res.json({ success: false, msg: 'India Post sync is already running.' });
+        }
+        indiaPostBot.syncAllActiveTracking({
+            trigger: 'manual',
+            forceAll: Boolean(req.body?.forceAll)
+        }).catch((err) => {
+            console.error('On-demand India Post sync error:', err);
+        });
+        return res.json({ success: true, msg: 'India Post Portal login & tracking sync initiated in background.' });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// 🔍 5. Track & Update Single Article Immediately
+router.post('/indiapost-track-single', async (req, res) => {
+    try {
+        const trackingNo = String(req.body?.tracking || req.body?.articleNumber || '').trim().toUpperCase();
+        if (!trackingNo) {
+            return res.status(400).json({ success: false, msg: 'Tracking barcode is required.' });
+        }
+        const result = await indiaPostBot.trackSingleArticle(trackingNo);
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+function setupIndiaPostSse(res) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
-
-    const sendEvent = (data) => {
+    return (data) => {
         try {
             res.write(`data: ${JSON.stringify(data)}\n\n`);
             if (res.flush) res.flush();
         } catch (e) {}
     };
+}
 
-    sendEvent({ step: 'init', message: 'Connected to India Post Bot Engine...', percent: 5 });
+// 🔍 5b. Real-Time SSE Stream for Single-Article Live Tracking
+router.get('/indiapost-track-single-stream', async (req, res) => {
+    const sendEvent = setupIndiaPostSse(res);
+    const trackingNo = String(req.query?.tracking || '').trim().toUpperCase();
+    if (!trackingNo) {
+        sendEvent({ step: 'error', message: 'Tracking barcode is required.', error: 'Missing barcode', percent: 100 });
+        return res.end();
+    }
 
+    sendEvent({ step: 'init', message: `Starting live India Post check for ${trackingNo}...`, percent: 8 });
     try {
-        const result = await indiaPostBot.startLiveSync((status) => {
+        const result = await indiaPostBot.trackSingleArticle(trackingNo, (st) => {
             sendEvent({
-                step: status.currentStep,
-                message: status.currentStep,
-                percent: status.progressPercent,
-                syncedArticles: status.syncedArticles,
-                updatedRecords: status.updatedRecords,
-                walletBalance: status.walletBalance,
-                accountName: status.accountName
+                step: st.step,
+                message: st.message,
+                percent: st.percent
             });
         });
-
         sendEvent({
-            step: 'complete',
-            message: `Sync completed! ${result.updatedCount || 0} records updated in database.`,
+            step: result.success ? 'complete' : 'error',
+            message: result.message || `${trackingNo} updated`,
             percent: 100,
             result
         });
@@ -4131,25 +4171,162 @@ router.get('/indiapost-live-stream', async (req, res) => {
     }
 });
 
-// 🚀 3. Trigger One-Click India Post Live Sync
+// ⚡ 6. Real-Time Server-Sent Events (SSE) Stream for India Post Sync
+router.get('/indiapost-live-stream', async (req, res) => {
+    const sendEvent = setupIndiaPostSse(res);
+
+    sendEvent({ step: 'init', message: 'Connected to India Post Portal Bot Engine...', percent: 5 });
+
+    try {
+        const forceAll = req.query.forceAll === 'true' || req.query.forceAll === '1';
+        const result = await indiaPostBot.startLiveSync((status) => {
+            sendEvent({
+                step: status.currentStep,
+                message: status.currentStep,
+                percent: status.progressPercent,
+                syncedArticles: status.syncedArticles,
+                updatedRecords: status.updatedRecords,
+                walletBalance: status.walletBalance,
+                accountName: status.accountName
+            });
+        }, { forceAll });
+
+        sendEvent({
+            step: 'complete',
+            message: result.message || `Sync completed! ${result.updatedCount || 0} records updated.`,
+            percent: 100,
+            result
+        });
+    } catch (err) {
+        sendEvent({ step: 'error', message: err.message, error: err.message, percent: 100 });
+    } finally {
+        res.end();
+    }
+});
+
+// 📦 7. Article Report JSON & CSV Export
+router.get('/article-report', async (req, res) => {
+    try {
+        const { getConsignmentSummary, getArticleReport } = require('../config/article_report');
+        const { formatMultiDailyLabel } = require('../config/schedule_helpers');
+        await indiaPostBot.ensureSettingsLoaded();
+        const botStatus = {
+            isBotEnabled: indiaPostBot.isBotEnabled,
+            dailyTimesLabel: formatMultiDailyLabel([indiaPostBot.dailyTime1Ist, indiaPostBot.dailyTime2Ist])
+        };
+        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+        if (req.query.summaryOnly === '1') {
+            const summary = await getConsignmentSummary({
+                search: req.query.search || '',
+                latestLimit: Number(req.query.latestLimit) || 30,
+                forceRefresh
+            });
+            return res.json({ success: true, ...summary, botStatus });
+        }
+        const report = await getArticleReport({
+            statusFilter: req.query.status || 'all',
+            consignmentFilter: req.query.consignment || 'all',
+            search: req.query.search || '',
+            forceRefresh
+        });
+        return res.json({ success: true, ...report, botStatus });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.get('/article-report/latest-delivered', async (req, res) => {
+    try {
+        const { getLatestDelivered } = require('../config/article_report');
+        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+        const data = await getLatestDelivered({
+            limit: req.query.limit || 50,
+            search: req.query.search || '',
+            date: req.query.date || '',
+            forceRefresh
+        });
+        return res.json({ success: true, ...data });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.get('/article-report/export-csv', async (req, res) => {
+    try {
+        const { getArticleReport, getLatestDelivered } = require('../config/article_report');
+        let exportRows = [];
+        if (req.query.latestDelivered === '1') {
+            const latest = await getLatestDelivered({
+                limit: req.query.limit || 'all',
+                search: req.query.search || '',
+                date: req.query.date || ''
+            });
+            exportRows = latest.latestDelivered || [];
+        } else {
+            const report = await getArticleReport({
+                statusFilter: req.query.status || 'all',
+                consignmentFilter: req.query.consignment || 'all',
+                search: req.query.search || ''
+            });
+            exportRows = report.articles || [];
+        }
+        const csvCell = (val) => {
+            let s = String(val ?? '').replace(/\r?\n/g, ' ');
+            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+            return '"' + s.replace(/"/g, '""') + '"';
+        };
+        const headers = [
+            'Order No', 'Order Date', 'Consignment No', 'Consignment Title', 'Member ID', 'Customer Name', 'Mobile',
+            'Barcode', 'Dispatch Status', 'Avira Status', 'India Post Status',
+            'Booked Date', 'Delivery Date', 'Destination', 'Latest Event', 'Skipped By Bot', 'Synced At (IST)'
+        ];
+        const lines = [headers.map(csvCell).join(',')];
+        for (const row of exportRows) {
+            const syncedIst = row.synced_at
+                ? new Date(row.synced_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true })
+                : '';
+            lines.push([
+                row.order_no, row.order_date, row.consignment_no, row.consignment_title, row.member_id, row.name, row.mobile,
+                row.barcode, row.dispatch_status, row.avg_status, row.status_label,
+                row.booked_date, row.delivery_date, row.destination, row.latest_event,
+                row.skipped_by_bot ? 'Delivered (Skipped)' : 'Active Tracking',
+                syncedIst
+            ].map(csvCell).join(','));
+        }
+        const fileName = req.query.latestDelivered === '1'
+            ? 'avira-latest-delivered.csv'
+            : 'avira-article-report.csv';
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+        return res.send('\uFEFF' + lines.join('\r\n'));
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+// 🚀 7. Trigger One-Click India Post Live Sync (Await full completion)
 router.post('/indiapost-sync-now', async (req, res) => {
     try {
-        const result = await indiaPostBot.startLiveSync();
-        res.json({ success: true, result });
+        const result = await indiaPostBot.syncAllActiveTracking({
+            trigger: 'manual-api',
+            forceAll: Boolean(req.body?.forceAll),
+            limit: req.body?.limit ? parseInt(req.body.limit, 10) : null
+        });
+        res.json({ success: Boolean(result.success), result });
     } catch (err) {
         res.status(500).json({ success: false, msg: err.message });
     }
 });
 
-// ⏸️ 4. Pause India Post Auto-Scheduler
-router.post('/indiapost-pause-scheduler', (req, res) => {
-    const result = indiaPostBot.pauseScheduler();
+// ⏸️ 8. Pause India Post Auto-Scheduler
+router.post('/indiapost-pause-scheduler', async (req, res) => {
+    const result = await indiaPostBot.pauseScheduler();
     res.json(result);
 });
 
-// ▶️ 5. Resume India Post Auto-Scheduler
-router.post('/indiapost-resume-scheduler', (req, res) => {
-    const result = indiaPostBot.resumeScheduler();
+// ▶️ 9. Resume India Post Auto-Scheduler
+router.post('/indiapost-resume-scheduler', async (req, res) => {
+    const result = await indiaPostBot.resumeScheduler();
     res.json(result);
 });
 

@@ -1,0 +1,27 @@
+<%- include('../partials/bot_console_layout', {
+    botStatus,
+    logStats,
+    loadError: typeof loadError !== 'undefined' ? loadError : null,
+    botConfig: {
+        key: 'order',
+        title: 'Order Bot',
+        subtitle: 'Avira Global -> Orders Master Live Ingestion & Label Slip Enrichment',
+        breadcrumb: 'Automation / Bots / 2. Order Bot',
+        description: 'Scans Avira Global on a scheduled timer for brand-new orders, imports them safely into Pending Dispatch, and enriches exact Label Names, Items, Qty, Mobile & Pincode.',
+        badgeLabel: 'Order Ingestion',
+        iconClass: 'fa-boxes-packing',
+        iconBgClass: 'bg-blue-50 text-blue-600 border-blue-200',
+        logCategory: 'order_bot',
+        defaultInterval: 5,
+        presets: [2, 5, 10, 15, 30, 60],
+        runNowLabel: 'Sync New Orders Now',
+        requiresActiveForRunNow: false,
+        operationsTitle: 'Order Sync Telemetry',
+        endpoints: {
+            status: '/admin/api/order-sync-status',
+            toggle: '/admin/api/set-bot-state',
+            setInterval: '/admin/api/set-sync-interval',
+            runNow: '/admin/api/trigger-sync-now'
+        }
+    }
+}) %>

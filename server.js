@@ -77,10 +77,16 @@ app.use((req, res, next) => {
 
 // 🚀 Register Modular Route Handlers
 const trackingApiHandler = require('./api/tracking');
+const orderTrackingApiHandler = require('./api/order-tracking');
 
 app.all(['/api/tracking', '/api/tracking/:id', '/v1/api/data/tracking', '/v1/api/data/tracking/:id'], (req, res) => {
     if (req.params.id) req.query.id = req.params.id;
     return trackingApiHandler(req, res);
+});
+
+app.all(['/api/order-tracking', '/api/order-tracking/:order_no'], (req, res) => {
+    if (req.params.order_no) req.query.order_no = req.params.order_no;
+    return orderTrackingApiHandler(req, res);
 });
 
 app.use('/admin/api', adminApiRoutes);
@@ -124,6 +130,14 @@ if (!process.env.VERCEL) {
             console.warn('DB index init error:', e.message);
         }
 
+        // 📊 Load Analysis & Executive Intelligence Bot (PAUSED by default until started)
+        try {
+            const analysisBot = require('./config/analysis_bot');
+            analysisBot.startBackgroundBot();
+        } catch (e) {
+            console.warn('Avira Analysis Bot init error:', e.message);
+        }
+
         // 🤖 Start Avira Live Order Auto-Sync Bot
         try {
             const orderSyncBot = require('./config/order_sync');
@@ -132,12 +146,20 @@ if (!process.env.VERCEL) {
             console.warn('Avira Order Sync Bot init error:', e.message);
         }
 
-        // 👥 Start Avira Member/Customer Directory Auto-Sync Bot (Every 30 mins)
+        // 🚀 Load Avira Global Tracking Push Bot state (PAUSED by default until enabled)
         try {
-            const customerSyncBot = require('./config/customer_sync');
-            customerSyncBot.initAutoScheduler();
+            const avgTrackingBot = require('./config/avg_tracking_push_bot');
+            avgTrackingBot.startBackgroundBot();
         } catch (e) {
-            console.warn('Avira Customer Sync Bot init error:', e.message);
+            console.warn('Avira Tracking Push Bot init error:', e.message);
+        }
+
+        // 📮 Load India Post Customer Portal Bot (PAUSED by default until enabled)
+        try {
+            const indiaPostBot = require('./config/indiapost_bot');
+            indiaPostBot.startBackgroundBot();
+        } catch (e) {
+            console.warn('India Post Bot init error:', e.message);
         }
     });
 }

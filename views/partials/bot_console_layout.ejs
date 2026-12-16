@@ -1,0 +1,1717 @@
+<%
+    const cfg = botConfig;
+    const st = (typeof botStatus !== 'undefined' && botStatus) ? botStatus : {};
+    const statsAll = (typeof logStats !== 'undefined' && logStats) ? logStats : {};
+    const catStats = statsAll[cfg.logCategory] || { total: 0, success: 0, warnings: 0, errors: 0 };
+
+    const isEnabled = cfg.key === 'order'
+        ? (st.isBotEnabled !== undefined ? Boolean(st.isBotEnabled) : (st.isAutoSyncEnabled !== false))
+        : Boolean(st.isBotEnabled);
+    const isRunningNow = Boolean(st.isRunning || st.isSyncing || st.isPushing);
+    const currentInterval = Number(st.syncIntervalMinutes || cfg.defaultInterval || 5);
+    const scheduleMode = st.scheduleMode || (cfg.supportsTwiceDailySchedule ? 'twice_daily' : (cfg.supportsDailySchedule ? 'daily_time' : 'interval'));
+    const dailyTimeIst = st.dailyTimeIst || cfg.defaultDailyTime || '22:00';
+    const dailyTimeLabel = st.dailyTimeLabel || (dailyTimeIst === '22:00' ? '10:00 PM IST' : dailyTimeIst + ' IST');
+    const dailyTime1Ist = st.dailyTime1Ist || cfg.defaultDailyTime1 || '10:00';
+    const dailyTime2Ist = st.dailyTime2Ist || cfg.defaultDailyTime2 || '20:00';
+    const dailyTimesLabel = st.dailyTimesLabel || '10:00 AM & 8:00 PM IST';
+    const isDailyMode = Boolean(cfg.supportsDailySchedule && scheduleMode === 'daily_time');
+    const isTwiceDailyMode = Boolean(cfg.supportsTwiceDailySchedule && scheduleMode === 'twice_daily');
+    const lastRunIso = st.lastRun ? new Date(st.lastRun).toISOString() : '';
+    const nextRunIso = (isEnabled && st.nextRun) ? new Date(st.nextRun).toISOString() : '';
+    const quietWindow = st.quietHoursWindow || null;
+    const isInQuietNow = Boolean(st.isInQuietHours && isEnabled);
+    const pendingAviraCount = Number(st.pendingAviraCount || 0);
+    const pendingOrdersList = Array.isArray(st.pendingOrders) ? st.pendingOrders : [];
+    const auditSource = st.auditSource || 'avira_live';
+    const auditCheckedAtIso = st.auditCheckedAt ? new Date(st.auditCheckedAt).toISOString() : '';
+%>
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth overflow-x-hidden">
+<head>
+    <%- include('../partials/head_meta') %>
+    <title><%= cfg.title %> | Bots Control Center - AviraCare</title>
+    <style>
+        body {
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+
+        .corp-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        }
+
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+
+        .visually-hidden:where(:not(:focus-within, :active)) {
+            position: absolute !important;
+            clip-path: inset(50%) !important;
+            overflow: hidden !important;
+            width: 1px !important;
+            height: 1px !important;
+            margin: -1px !important;
+            padding: 0 !important;
+            border: 0 !important;
+            white-space: nowrap !important;
+        }
+
+        :where(a, button, input, select, .log-table-wrap):focus-visible {
+            outline: 2px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        .bot-nav-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            min-block-size: 36px;
+            padding: 0.4rem 0.8rem;
+            border-radius: 0.65rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #475569;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+            white-space: nowrap;
+        }
+        .bot-nav-pill:hover {
+            background: #f1f5f9;
+            color: #0f172a;
+        }
+        .bot-nav-pill[aria-current="page"] {
+            background: #0f172a;
+            color: #ffffff;
+            border-color: #0f172a;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
+        }
+
+        .control-btn {
+            min-block-size: 44px;
+            min-inline-size: 44px;
+            padding-inline: 1rem;
+            border-radius: 0.75rem;
+            font-size: 0.8125rem;
+            font-weight: 800;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+        }
+        .control-btn:active {
+            transform: translateY(1px);
+        }
+        .control-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .preset-pill {
+            min-block-size: 40px;
+            padding: 0.45rem 0.65rem;
+            border-radius: 0.75rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            color: #334155;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .preset-pill:hover {
+            background: #eff6ff;
+            border-color: #93c5fd;
+            color: #1d4ed8;
+        }
+        .preset-pill.is-selected {
+            background: #2563eb;
+            border-color: #1d4ed8;
+            color: #ffffff;
+        }
+
+        /* Responsive Log Table Wrapper */
+        .log-table-wrap {
+            overflow: auto;
+            max-inline-size: 100%;
+            max-block-size: min(520px, 65dvh);
+            scrollbar-gutter: stable;
+            overscroll-behavior: contain;
+            container-type: inline-size;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.875rem;
+            background: #ffffff;
+        }
+
+        .log-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 0.75rem;
+            --label-1: "#";
+            --label-2: "Timestamp (IST)";
+            --label-3: "Level";
+            --label-4: "Execution Message";
+            --label-5: "Details";
+        }
+
+        .log-table thead th {
+            position: sticky;
+            inset-block-start: 0;
+            z-index: 2;
+            background: #f1f5f9;
+            color: #475569;
+            font-size: 0.65rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 0.65rem 0.85rem;
+            border-bottom: 1px solid #cbd5e1;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        .log-table tbody td {
+            padding: 0.65rem 0.85rem;
+            border-bottom: 1px solid #f1f5f9;
+            vertical-align: top;
+        }
+        .log-table tbody tr:hover td {
+            background: #f8fafc;
+        }
+
+        @container (width < 640px) {
+            .log-table,
+            .log-table thead,
+            .log-table tbody,
+            .log-table tr,
+            .log-table th,
+            .log-table td {
+                display: block;
+                width: 100%;
+            }
+            .log-table thead {
+                display: none;
+            }
+            .log-table tbody tr {
+                border: 1px solid #e2e8f0;
+                border-radius: 0.75rem;
+                margin: 0.6rem;
+                width: calc(100% - 1.2rem);
+                padding: 0.35rem 0;
+                background: #ffffff;
+            }
+            .log-table tbody td {
+                padding: 0.35rem 0.75rem;
+                border-bottom: 1px dashed #f1f5f9;
+            }
+            .log-table tbody td:last-child {
+                border-bottom: 0;
+            }
+            .log-table tbody td:nth-child(1)::before { content: var(--label-1) ": "; font-weight: 700; color: #64748b; }
+            .log-table tbody td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 700; color: #64748b; }
+            .log-table tbody td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 700; color: #64748b; }
+            .log-table tbody td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 700; color: #64748b; display: block; margin-bottom: 2px; }
+            .log-table tbody td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 700; color: #64748b; }
+        }
+
+        .terminal-box {
+            max-block-size: min(520px, 65dvh);
+            overflow: auto;
+            scrollbar-gutter: stable;
+            overscroll-behavior: contain;
+        }
+
+        dialog#logMetaDialog {
+            margin: auto;
+            padding: 0;
+            border: 1px solid #cbd5e1;
+            border-radius: 1rem;
+            max-inline-size: min(640px, 92dvw);
+            width: 100%;
+            box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+        }
+        dialog#logMetaDialog::backdrop {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(2px);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans antialiased text-slate-800 w-full overflow-x-hidden block">
+
+    <%- include('../partials/admin_navbar') %>
+
+    <div class="w-full lg:pl-64 min-h-screen flex flex-col justify-between box-border min-w-0">
+
+        <!-- Top Executive Bar -->
+        <header class="bg-white border-b border-slate-200 px-4 sm:px-8 py-3 flex flex-wrap justify-between items-center gap-3 sticky top-0 z-40 w-full">
+            <div class="flex items-center gap-2 min-w-0">
+                <button type="button" onclick="toggleSidebar()" class="p-2 rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 border border-slate-200 transition-all flex items-center justify-center cursor-pointer" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+                    <i class="fa-solid fa-bars text-sm" aria-hidden="true"></i>
+                </button>
+                <i class="fa-solid fa-robot text-indigo-600 flex-shrink-0 text-sm" aria-hidden="true"></i>
+                <span class="text-xs font-bold text-slate-500 uppercase tracking-wider truncate"><%= cfg.breadcrumb %></span>
+            </div>
+
+            <!-- Bot Switcher Navigation -->
+            <nav aria-label="Bot Consoles" class="flex items-center gap-1.5 overflow-x-auto max-w-full">
+                <a href="/admin/bots/analysis" class="bot-nav-pill" <%- cfg.key === 'analysis' ? 'aria-current="page"' : '' %>>
+                    <i class="fa-solid fa-chart-pie text-xs" aria-hidden="true"></i>
+                    <span>1. Analysis Bot</span>
+                </a>
+                <a href="/admin/bots/order" class="bot-nav-pill" <%- cfg.key === 'order' ? 'aria-current="page"' : '' %>>
+                    <i class="fa-solid fa-boxes-packing text-xs" aria-hidden="true"></i>
+                    <span>2. Order Bot</span>
+                </a>
+                <a href="/admin/bots/tracking" class="bot-nav-pill" <%- cfg.key === 'tracking' ? 'aria-current="page"' : '' %>>
+                    <i class="fa-solid fa-truck-fast text-xs" aria-hidden="true"></i>
+                    <span>3. Tracking Update Bot</span>
+                </a>
+                <a href="/admin/bots/indiapost" class="bot-nav-pill" <%- cfg.key === 'indiapost' ? 'aria-current="page"' : '' %>>
+                    <i class="fa-solid fa-envelopes-bulk text-xs" aria-hidden="true"></i>
+                    <span>4. India Post Bot</span>
+                </a>
+            </nav>
+        </header>
+
+        <main id="main-content" class="flex-grow w-full px-4 sm:px-6 lg:px-8 xl:px-10 py-6 space-y-6 box-border max-w-7xl mx-auto">
+
+            <!-- Screen-reader live announcer -->
+            <div id="botLiveAnnouncer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+            <% if (typeof loadError !== 'undefined' && loadError) { %>
+                <div role="alert" class="corp-card p-4 bg-rose-50 border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                    <span>Notice loading live status: <%= loadError %></span>
+                </div>
+            <% } %>
+
+            <!-- 1. Hero Command Card (Start / Pause / Run Now) -->
+            <section class="corp-card p-5 sm:p-6 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                <div class="flex items-start gap-4 min-w-0">
+                    <div class="h-12 w-12 rounded-2xl <%= cfg.iconBgClass %> border flex items-center justify-center text-xl flex-shrink-0 shadow-2xs">
+                        <i class="fa-solid <%= cfg.iconClass %>" aria-hidden="true"></i>
+                    </div>
+                    <div class="min-w-0 space-y-1">
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight"><%= cfg.title %></h1>
+                            <span id="heroStatusBadge"
+                                  class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide border <%= isRunningNow ? 'bg-blue-50 border-blue-200 text-blue-800' : (isInQuietNow ? 'bg-indigo-50 border-indigo-200 text-indigo-800' : (isEnabled ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800')) %>">
+                                <i id="heroStatusIcon" class="fa-solid <%= isRunningNow ? 'fa-spinner fa-spin' : (isInQuietNow ? 'fa-moon' : (isEnabled ? 'fa-circle-check' : 'fa-circle-pause')) %> text-[11px]" aria-hidden="true"></i>
+                                <span id="heroStatusText"><%= isRunningNow ? 'Running Cycle' : (isInQuietNow ? 'Night Sleep (12AM–5AM IST)' : (isEnabled ? 'Active · Scheduled' : 'Paused · Manual Only')) %></span>
+                            </span>
+                            <% if (quietWindow) { %>
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                    <i class="fa-solid fa-moon text-indigo-600 text-[10px]" aria-hidden="true"></i>
+                                    <span>Auto Off: <%= quietWindow %></span>
+                                </span>
+                            <% } %>
+                        </div>
+                        <p class="text-xs sm:text-sm font-semibold text-slate-600"><%= cfg.subtitle %></p>
+                        <p class="text-xs text-slate-500 leading-relaxed max-w-3xl"><%= cfg.description %></p>
+                    </div>
+                </div>
+
+                <!-- Primary Start / Pause + Manual Trigger -->
+                <div class="flex flex-wrap items-center gap-2.5 flex-shrink-0">
+                    <button type="button"
+                            id="btnToggleBot"
+                            aria-pressed="<%= isEnabled ? 'true' : 'false' %>"
+                            class="control-btn <%= isEnabled ? 'bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900' : 'bg-emerald-600 hover:bg-emerald-700 border border-emerald-700 text-white shadow-sm' %>">
+                        <i id="btnToggleIcon" class="fa-solid <%= isEnabled ? 'fa-pause' : 'fa-play' %> text-xs" aria-hidden="true"></i>
+                        <span id="btnToggleLabel"><%= isEnabled ? 'Pause Bot' : 'Start Bot' %></span>
+                    </button>
+
+                    <button type="button"
+                            id="btnRunNow"
+                            class="control-btn bg-slate-900 hover:bg-slate-800 border border-slate-900 text-white shadow-sm"
+                            <%= (cfg.requiresActiveForRunNow && !isEnabled) ? 'aria-disabled="true"' : '' %>>
+                        <i id="btnRunNowIcon" class="fa-solid fa-bolt text-xs text-amber-300" aria-hidden="true"></i>
+                        <span id="btnRunNowLabel"><%= cfg.runNowLabel %></span>
+                    </button>
+                </div>
+            </section>
+
+            <!-- 2. Corporate Telemetry & Timing KPI Cards -->
+            <section aria-label="Bot Timing Metrics" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <!-- State -->
+                <article class="corp-card p-4 space-y-1.5">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Scheduler State</span>
+                    <div class="flex items-center justify-between gap-2">
+                        <p id="kpiStateValue" class="text-lg font-black <%= isEnabled ? 'text-emerald-700' : 'text-amber-700' %>">
+                            <%= isEnabled ? 'Active' : 'Paused' %>
+                        </p>
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200"><%= cfg.badgeLabel %></span>
+                    </div>
+                    <p id="kpiStatusMessage" class="text-[11px] text-slate-500 font-medium truncate" title="<%= st.message || 'Ready' %>"><%= st.message || 'Ready' %></p>
+                </article>
+
+                <!-- Schedule Frequency -->
+                <article class="corp-card p-4 space-y-1.5">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Configured Timing</span>
+                    <div class="flex items-baseline gap-2">
+                        <p id="kpiIntervalValue" class="text-lg font-black text-slate-900 tabular-nums"><%= isTwiceDailyMode ? ('Twice Daily · ' + dailyTimesLabel) : (isDailyMode ? ('Daily at ' + dailyTimeLabel) : ('Every ' + currentInterval + ' min' + (currentInterval === 1 ? '' : 's'))) %></p>
+                    </div>
+                    <p id="kpiTimingSubtext" class="text-[11px] text-slate-500 font-medium">
+                        <% if (quietWindow) { %>
+                            Night off: <strong class="text-slate-700"><%= quietWindow %></strong>
+                        <% } else if (isTwiceDailyMode) { %>
+                            Twice daily (<strong class="text-slate-700"><%= dailyTimesLabel %></strong>) · Skips Delivered
+                        <% } else if (isDailyMode) { %>
+                            Runs automatically everyday at <strong class="text-slate-700"><%= dailyTimeLabel %></strong>
+                        <% } else { %>
+                            Persisted in PostgreSQL <code class="font-mono text-[10px] bg-slate-100 px-1 py-0.5 rounded">bot_settings</code>
+                        <% } %>
+                    </p>
+                </article>
+
+                <!-- Last Run -->
+                <article class="corp-card p-4 space-y-1.5">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Last Execution</span>
+                    <p id="kpiLastRunTime" class="text-sm font-black text-slate-900 font-mono tabular-nums">
+                        <%= lastRunIso ? 'Loading IST...' : 'Never Executed' %>
+                    </p>
+                    <p id="kpiLastDuration" class="text-[11px] text-slate-500 font-medium tabular-nums">
+                        <%= st.lastDurationMs ? ('Duration: ' + (st.lastDurationMs / 1000).toFixed(2) + 's') : 'Awaiting first execution cycle' %>
+                    </p>
+                </article>
+
+                <!-- Next Run Countdown -->
+                <article class="corp-card p-4 space-y-1.5">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Next Scheduled Cycle</span>
+                    <p id="kpiNextCountdown" class="text-lg font-black text-indigo-700 font-mono tabular-nums">
+                        <%= isEnabled ? 'Calculating...' : 'Paused' %>
+                    </p>
+                    <p id="kpiNextTargetTime" class="text-[11px] text-slate-500 font-mono tabular-nums">
+                        <%= nextRunIso ? 'Target IST: --:--:--' : 'Enable Start Bot to activate timer' %>
+                    </p>
+                </article>
+            </section>
+
+            <!-- 3. Main Operational Grid: Timing Controls + Bot-Specific Panel | Dedicated Live Logs -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+                <!-- Left Column: Timing Control + Operational Telemetry -->
+                <div class="lg:col-span-4 space-y-5 min-w-0">
+
+                    <!-- Timing Configuration Card -->
+                    <section class="corp-card p-5 space-y-4">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                            <div>
+                                <h2 class="text-sm font-black text-slate-900 flex items-center gap-2">
+                                    <i class="fa-solid fa-clock text-blue-600" aria-hidden="true"></i>
+                                    <span>Timing &amp; Schedule Control</span>
+                                </h2>
+                                <p class="text-[11px] text-slate-500 mt-0.5">
+                                    <%= cfg.supportsTwiceDailySchedule ? 'Set 2 daily IST run times (skips Delivered) or interval.' : (cfg.supportsDailySchedule ? 'Set fixed daily IST schedule or switch to minute intervals.' : 'Select a preset or set exact interval in minutes.') %>
+                                </p>
+                            </div>
+                        </div>
+
+                        <% if (cfg.supportsTwiceDailySchedule) { %>
+                            <form id="twiceDailyTimeForm" class="p-3.5 rounded-xl border border-rose-200 bg-rose-50/60 space-y-2.5">
+                                <div class="flex items-center justify-between gap-2 flex-wrap">
+                                    <span class="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-calendar-check text-rose-600" aria-hidden="true"></i>
+                                        <span>Twice Daily Schedule (IST)</span>
+                                    </span>
+                                    <div class="flex items-center gap-1.5">
+                                        <button type="button"
+                                                id="btnPresetTwice10_20"
+                                                onclick="applyTwiceDailyTimes('10:00', '20:00')"
+                                                class="preset-pill text-[11px] px-2 py-1 <%= (isTwiceDailyMode && dailyTime1Ist === '10:00' && dailyTime2Ist === '20:00') ? 'is-selected' : '' %>">
+                                            10 AM &amp; 8 PM
+                                        </button>
+                                        <button type="button"
+                                                id="btnPresetTwice09_18"
+                                                onclick="applyTwiceDailyTimes('09:00', '18:00')"
+                                                class="preset-pill text-[11px] px-2 py-1 <%= (isTwiceDailyMode && dailyTime1Ist === '09:00' && dailyTime2Ist === '18:00') ? 'is-selected' : '' %>">
+                                            9 AM &amp; 6 PM
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label for="dailyTime1Input" class="block text-[10px] font-bold uppercase text-rose-800 mb-1">Run 1 (Morning IST)</label>
+                                        <input id="dailyTime1Input"
+                                               type="time"
+                                               required
+                                               value="<%= dailyTime1Ist %>"
+                                               class="w-full px-2.5 py-2 text-xs font-mono font-bold text-slate-900 bg-white border border-rose-300 rounded-xl min-h-[42px]">
+                                    </div>
+                                    <div>
+                                        <label for="dailyTime2Input" class="block text-[10px] font-bold uppercase text-rose-800 mb-1">Run 2 (Evening IST)</label>
+                                        <input id="dailyTime2Input"
+                                               type="time"
+                                               required
+                                               value="<%= dailyTime2Ist %>"
+                                               class="w-full px-2.5 py-2 text-xs font-mono font-bold text-slate-900 bg-white border border-rose-300 rounded-xl min-h-[42px]">
+                                    </div>
+                                </div>
+                                <button type="submit" id="btnSaveTwiceDaily" class="control-btn w-full bg-rose-700 hover:bg-rose-800 text-white text-xs">
+                                    <i class="fa-solid fa-check text-xs" aria-hidden="true"></i>
+                                    <span>Save Twice-Daily Times</span>
+                                </button>
+                                <p class="text-[11px] text-rose-900 font-medium">
+                                    Tracks non-delivered parcels 2x daily &amp; marks newly Delivered orders on Avira Global immediately.
+                                </p>
+                            </form>
+                        <% } %>
+
+                        <% if (cfg.supportsDailySchedule) { %>
+                            <form id="dailyTimeForm" class="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/60 space-y-2.5">
+                                <div class="flex items-center justify-between gap-2">
+                                    <label for="dailyTimeInput" class="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-calendar-day text-emerald-600" aria-hidden="true"></i>
+                                        <span>Daily Fixed Schedule (IST)</span>
+                                    </label>
+                                    <button type="button"
+                                            id="btnPresetDaily10pm"
+                                            onclick="applyDailyTime('22:00')"
+                                            class="preset-pill text-[11px] px-2.5 py-1 <%= (isDailyMode && dailyTimeIst === '22:00') ? 'is-selected' : '' %>">
+                                        10:00 PM Daily
+                                    </button>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <input id="dailyTimeInput"
+                                           type="time"
+                                           required
+                                           value="<%= dailyTimeIst %>"
+                                           class="w-full px-3 py-2 text-sm font-mono font-bold text-slate-900 bg-white border border-emerald-300 rounded-xl min-h-[44px]">
+                                    <button type="submit" id="btnSaveDailyTime" class="control-btn bg-emerald-700 hover:bg-emerald-800 text-white px-4 flex-shrink-0">
+                                        <i class="fa-solid fa-check text-xs" aria-hidden="true"></i>
+                                        <span>Save Daily</span>
+                                    </button>
+                                </div>
+                                <p class="text-[11px] text-emerald-800 font-medium">
+                                    In Daily mode, tracking numbers accumulate and push together automatically at this IST time everyday.
+                                </p>
+                            </form>
+                        <% } %>
+
+                        <div class="space-y-2">
+                            <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Quick Interval Presets</span>
+                            <div class="grid grid-cols-3 gap-2">
+                                <% (cfg.presets || [5, 10, 15, 30, 60, 120]).forEach((mins) => { %>
+                                    <button type="button"
+                                            data-interval-preset="<%= mins %>"
+                                            onclick="applyPresetInterval(<%= mins %>)"
+                                            class="preset-pill tabular-nums <%= (!isDailyMode && !isTwiceDailyMode && currentInterval === mins) ? 'is-selected' : '' %>">
+                                        <%= mins >= 60 && mins % 60 === 0 ? ((mins / 60) + (mins === 60 ? ' Hour' : ' Hours')) : (mins + ' Mins') %>
+                                    </button>
+                                <% }); %>
+                            </div>
+                        </div>
+
+                        <form id="intervalForm" class="space-y-2 pt-2 border-t border-slate-100">
+                            <label for="customIntervalInput" class="block text-xs font-bold text-slate-700">Custom Interval (Minutes)</label>
+                            <p id="intervalHint" class="text-[11px] text-slate-500">Allowed range: 1 to 1440 minutes (24 hours).</p>
+                            <div class="flex items-center gap-2">
+                                <input id="customIntervalInput"
+                                       type="number"
+                                       min="1"
+                                       max="1440"
+                                       required
+                                       value="<%= currentInterval %>"
+                                       aria-describedby="intervalHint"
+                                       class="w-full px-3 py-2 text-sm font-mono font-bold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[44px]">
+                                <button type="submit" id="btnSaveInterval" class="control-btn bg-slate-900 hover:bg-slate-800 text-white px-4 flex-shrink-0">
+                                    <i class="fa-solid fa-check text-xs" aria-hidden="true"></i>
+                                    <span>Save</span>
+                                </button>
+                            </div>
+                        </form>
+                    </section>
+
+                    <!-- Bot-Specific Telemetry / Operational Controls Card -->
+                    <section class="corp-card p-5 space-y-4">
+                        <div class="border-b border-slate-100 pb-3">
+                            <h2 class="text-sm font-black text-slate-900 flex items-center gap-2">
+                                <i class="fa-solid fa-sliders text-indigo-600" aria-hidden="true"></i>
+                                <span><%= cfg.operationsTitle %></span>
+                            </h2>
+                        </div>
+
+                        <% if (cfg.key === 'analysis') { %>
+                            <% const summary = st.lastSummary || null; %>
+                            <dl class="grid grid-cols-2 gap-3 text-xs">
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Weeks Synced</dt>
+                                    <dd id="opWeeksCount" class="text-base font-black text-slate-900 font-mono mt-0.5 tabular-nums"><%= summary ? summary.weeksCount : 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Orders Analyzed</dt>
+                                    <dd id="opOrdersAnalyzed" class="text-base font-black text-slate-900 font-mono mt-0.5 tabular-nums"><%= summary ? summary.totalOrders : 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">EBITDA Margin</dt>
+                                    <dd id="opEbitdaMargin" class="text-base font-black text-indigo-700 font-mono mt-0.5 tabular-nums"><%= summary ? (summary.ebitdaMarginPct + '%') : '--' %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Data Source</dt>
+                                    <dd id="opDataSource" class="text-xs font-extrabold text-emerald-700 uppercase mt-1"><%= summary ? summary.source : 'Idle' %></dd>
+                                </div>
+                            </dl>
+                            <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
+                                <span class="text-[10px] font-extrabold uppercase text-indigo-600 block">Top 30d Velocity SKU</span>
+                                <p id="opTopSku" class="font-bold text-slate-900 mt-0.5"><%= summary ? summary.topProductName : 'Run cycle to refresh product intelligence' %></p>
+                            </div>
+                            <div class="flex flex-wrap gap-2 pt-1">
+                                <a href="/admin/weekly-report" class="control-btn flex-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs">
+                                    <i class="fa-solid fa-chart-line" aria-hidden="true"></i>
+                                    <span>Financial &amp; EBITDA</span>
+                                </a>
+                                <a href="/admin/home" class="control-btn flex-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs">
+                                    <i class="fa-solid fa-house" aria-hidden="true"></i>
+                                    <span>Dashboard</span>
+                                </a>
+                            </div>
+
+                        <% } else if (cfg.key === 'order') { %>
+                            <dl class="grid grid-cols-2 gap-3 text-xs">
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Total Orders in DB</dt>
+                                    <dd id="opTotalOrdersDb" class="text-base font-black text-slate-900 font-mono mt-0.5 tabular-nums"><%= st.totalOrdersInDb || 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Added Last Sync</dt>
+                                    <dd id="opNewOrdersAdded" class="text-base font-black text-emerald-700 font-mono mt-0.5 tabular-nums"><%= st.newOrdersAdded || 0 %></dd>
+                                </div>
+                                <div class="col-span-2 p-3 rounded-xl bg-blue-50/70 border border-blue-200">
+                                    <dt class="text-[10px] font-extrabold uppercase text-blue-700">Latest Imported Order</dt>
+                                    <dd id="opLatestOrder" class="text-sm font-black text-slate-900 font-mono mt-0.5"><%= st.lastFetchedOrder || 'N/A' %></dd>
+                                </div>
+                            </dl>
+                            <div class="flex flex-col gap-2 pt-1">
+                                <button type="button" id="btnOrderSyncMissingDetails" onclick="triggerOrderDetailsEnrich()"
+                                        class="control-btn w-full bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs">
+                                    <i class="fa-solid fa-address-card" aria-hidden="true"></i>
+                                    <span>Sync Pending Label Names &amp; Items</span>
+                                </button>
+                                <a href="/admin/orders/pending" class="control-btn w-full bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs">
+                                    <i class="fa-solid fa-receipt" aria-hidden="true"></i>
+                                    <span>Open Orders Workspace</span>
+                                </a>
+                            </div>
+
+                        <% } else if (cfg.key === 'tracking') { %>
+                            <!-- Remaining to Add on Avira Global Highlight Banner -->
+                            <div id="pendingAviraBanner"
+                                 class="p-3.5 rounded-xl border <%= pendingAviraCount > 0 ? 'bg-amber-50/80 border-amber-200' : 'bg-emerald-50/70 border-emerald-200' %> space-y-2.5">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div>
+                                        <span class="text-[10px] font-extrabold uppercase tracking-wider <%= pendingAviraCount > 0 ? 'text-amber-700' : 'text-emerald-700' %> block">
+                                            Remaining to Add on Avira Global
+                                        </span>
+                                        <div class="flex items-baseline gap-2 mt-0.5">
+                                            <span id="opPendingAvira" class="text-2xl font-black font-mono tabular-nums <%= pendingAviraCount > 0 ? 'text-amber-900' : 'text-emerald-800' %>"><%= pendingAviraCount %></span>
+                                            <span id="opPendingAviraCaption" class="text-xs font-bold <%= pendingAviraCount > 0 ? 'text-amber-800' : 'text-emerald-700' %>">
+                                                <%= pendingAviraCount > 0 ? 'tracking number(s) pending update' : 'all tracking numbers synced' %>
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <button type="button"
+                                            id="btnRefreshPendingAvira"
+                                            onclick="refreshPendingAviraCount()"
+                                            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold shadow-2xs cursor-pointer flex-shrink-0">
+                                        <i id="refreshPendingIcon" class="fa-solid fa-rotate text-[10px]" aria-hidden="true"></i>
+                                        <span>Check Live</span>
+                                    </button>
+                                </div>
+                                <p id="pendingAuditMeta" class="text-[11px] text-slate-600 font-medium">
+                                    <%= auditSource === 'db_estimate' ? 'DB estimate' : 'Live Avira comparison' %><%= auditCheckedAtIso ? ' · Checked IST' : '' %>
+                                </p>
+                                <div id="pendingAviraListWrap" class="<%= pendingOrdersList.length > 0 ? '' : 'hidden' %> bg-white/90 border border-amber-200/80 rounded-lg max-h-40 overflow-y-auto divide-y divide-slate-100">
+                                    <% pendingOrdersList.forEach((p) => { %>
+                                        <button type="button"
+                                                data-order-no="<%= p.order_no %>"
+                                                onclick="selectSinglePushOrder(this.dataset.orderNo)"
+                                                class="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-amber-50/70 transition-colors cursor-pointer">
+                                            <span class="font-mono font-bold text-[11px] text-slate-900"><%= p.order_no %></span>
+                                            <span class="font-mono text-[11px] text-blue-700 truncate"><%= p.tracking %></span>
+                                            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 flex-shrink-0"><%= p.currentStatus %></span>
+                                        </button>
+                                    <% }); %>
+                                </div>
+                            </div>
+
+                            <dl class="grid grid-cols-2 gap-3 text-xs">
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Eligible Dispatches</dt>
+                                    <dd id="opPushEligible" class="text-base font-black text-slate-900 font-mono mt-0.5 tabular-nums"><%= st.pushEligibleCount || 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Synced on Avira</dt>
+                                    <dd id="opSyncedAvira" class="text-base font-black text-emerald-700 font-mono mt-0.5 tabular-nums"><%= st.syncedAviraCount || 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Real-Time Queue</dt>
+                                    <dd id="opQueuedCount" class="text-base font-black text-indigo-700 font-mono mt-0.5 tabular-nums"><%= st.queuedCount || 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Last Pushed</dt>
+                                    <dd id="opLastPushedOrd" class="text-xs font-black text-slate-900 font-mono mt-1 truncate"><%= st.lastPushedOrder || 'None' %></dd>
+                                </div>
+                            </dl>
+
+                            <!-- Manual Single-Order Push (Works even while Auto-Sweep is Paused for Testing) -->
+                            <form id="singlePushForm" class="space-y-2 pt-2 border-t border-slate-100">
+                                <label for="singlePushOrderNo" class="block text-xs font-bold text-slate-700">Single-Order Test / Manual Push</label>
+                                <p id="singlePushHint" class="text-[11px] text-slate-500">Push 1 order number (e.g. ORD-001808) &amp; verify on Avira Global without starting bulk sweep.</p>
+                                <div class="flex items-center gap-2">
+                                    <input id="singlePushOrderNo"
+                                           type="text"
+                                           placeholder="ORD-001808"
+                                           required
+                                           aria-describedby="singlePushHint"
+                                           class="w-full px-3 py-2 text-xs font-mono font-bold uppercase text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[44px]">
+                                    <button type="submit" id="btnSinglePush" class="control-btn bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 flex-shrink-0 text-xs">
+                                        <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                                        <span>Push</span>
+                                    </button>
+                                </div>
+                                <p id="singlePushResult" class="text-[11px] font-semibold text-slate-600 hidden"></p>
+                            </form>
+
+                            <a href="/admin/orders/dispatched" class="control-btn w-full bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs">
+                                <i class="fa-solid fa-truck-fast" aria-hidden="true"></i>
+                                <span>Open Dispatched Orders</span>
+                            </a>
+                        <% } else if (cfg.key === 'indiapost') { %>
+                            <dl class="grid grid-cols-2 gap-3 text-xs">
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Customer ID</dt>
+                                    <dd id="opIpCustomerId" class="text-sm font-black text-slate-900 font-mono mt-0.5 tabular-nums"><%= st.customerId || '1613309268' %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Contract Wallet</dt>
+                                    <dd id="opIpWallet" class="text-sm font-black text-emerald-700 font-mono mt-0.5 tabular-nums"><%= st.walletBalance || '—' %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Delivered (Skipped)</dt>
+                                    <dd id="opIpDelivered" class="text-base font-black text-emerald-700 font-mono mt-0.5 tabular-nums"><%= st.deliveredCount || 0 %></dd>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Active to Track</dt>
+                                    <dd id="opIpInTransit" class="text-base font-black text-blue-700 font-mono mt-0.5 tabular-nums"><%= st.inTransitCount || 0 %></dd>
+                                </div>
+                            </dl>
+
+                            <!-- Single-Article India Post Live Track & DB Update -->
+                            <form id="singleIndiaPostForm" class="space-y-2 pt-2 border-t border-slate-100">
+                                <label for="singleIpBarcode" class="block text-xs font-bold text-slate-700">Test Single Barcode on Portal</label>
+                                <p id="singleIpHint" class="text-[11px] text-slate-500">Logs in &amp; tracks 1 India Post barcode (e.g. CG245529650IN) and updates DB immediately.</p>
+                                <div class="flex items-center gap-2">
+                                    <input id="singleIpBarcode"
+                                           type="text"
+                                           placeholder="CG245529650IN"
+                                           required
+                                           aria-describedby="singleIpHint"
+                                           class="w-full px-3 py-2 text-xs font-mono font-bold uppercase text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[44px]">
+                                    <button type="submit" id="btnSingleIpTrack" class="control-btn bg-rose-600 hover:bg-rose-700 text-white px-3.5 flex-shrink-0 text-xs">
+                                        <i class="fa-solid fa-magnifying-glass-location" aria-hidden="true"></i>
+                                        <span>Track</span>
+                                    </button>
+                                </div>
+                                <p id="singleIpResult" class="text-[11px] font-semibold text-slate-600 hidden"></p>
+                            </form>
+
+                            <a href="/admin/orders/dispatched" class="control-btn w-full bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs">
+                                <i class="fa-solid fa-truck-fast" aria-hidden="true"></i>
+                                <span>View Dispatched Orders</span>
+                            </a>
+                        <% } %>
+                    </section>
+                </div>
+
+                <!-- Right Column: Dedicated Live Execution Logs -->
+                <section class="lg:col-span-8 corp-card p-5 space-y-4 min-w-0">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                        <div>
+                            <h2 id="logsTableTitle" class="text-sm font-black text-slate-900 flex items-center gap-2">
+                                <i class="fa-solid fa-terminal text-indigo-600" aria-hidden="true"></i>
+                                <span>Live Bot Execution Logs</span>
+                            </h2>
+                            <p class="text-[11px] text-slate-500 mt-0.5">Real-time persistent audit stream isolated for <%= cfg.title %>.</p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" id="btnToggleLogPoll"
+                                    aria-pressed="true"
+                                    class="inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer transition-colors">
+                                <span id="logPollDot" class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                <span id="logPollLabel">Live: ON (3s)</span>
+                            </button>
+
+                            <div class="inline-flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                                <button type="button" id="btnViewTable" onclick="setLogView('table')"
+                                        class="px-2.5 py-1.5 rounded-lg bg-white text-blue-700 shadow-2xs text-xs font-extrabold cursor-pointer">
+                                    Table
+                                </button>
+                                <button type="button" id="btnViewTerminal" onclick="setLogView('terminal')"
+                                        class="px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-bold cursor-pointer">
+                                    Console
+                                </button>
+                            </div>
+
+                            <button type="button" onclick="refreshAll()" title="Refresh Now" aria-label="Refresh Logs Now"
+                                    class="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 cursor-pointer">
+                                <i id="refreshLogIcon" class="fa-solid fa-arrows-rotate text-xs" aria-hidden="true"></i>
+                            </button>
+
+                            <a href="/admin/api/logs/export?category=<%= cfg.logCategory %>&format=txt"
+                               class="inline-flex items-center gap-1 px-3 min-h-[38px] rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold">
+                                <i class="fa-solid fa-download text-blue-600 text-xs" aria-hidden="true"></i>
+                                <span>Export</span>
+                            </a>
+
+                            <button type="button" onclick="clearBotLogs()"
+                                    class="inline-flex items-center gap-1 px-3 min-h-[38px] rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer">
+                                <i class="fa-solid fa-trash-can text-xs" aria-hidden="true"></i>
+                                <span>Clear</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Mini Log Stats + Filter Bar -->
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                            <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 tabular-nums">
+                                Total: <strong id="logStatTotal"><%= catStats.total || 0 %></strong>
+                            </span>
+                            <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                                Success: <strong id="logStatSuccess"><%= catStats.success || 0 %></strong>
+                            </span>
+                            <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                                Warn: <strong id="logStatWarn"><%= catStats.warnings || 0 %></strong>
+                            </span>
+                            <span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 tabular-nums">
+                                Error: <strong id="logStatError"><%= catStats.errors || 0 %></strong>
+                            </span>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <label for="logLevelSelect" class="visually-hidden">Filter by log level</label>
+                            <select id="logLevelSelect" onchange="fetchBotLogs()"
+                                    class="px-3 py-1.5 min-h-[38px] rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700">
+                                <option value="ALL">All Levels</option>
+                                <option value="SUCCESS">Success</option>
+                                <option value="INFO">Info</option>
+                                <option value="WARN">Warning</option>
+                                <option value="ERROR">Error</option>
+                            </select>
+
+                            <label for="logSearchInput" class="visually-hidden">Search bot logs</label>
+                            <input id="logSearchInput" type="search" placeholder="Search order, tracking, error..."
+                                   oninput="scheduleLogSearch()"
+                                   class="px-3 py-1.5 min-h-[38px] w-48 sm:w-56 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-800">
+                        </div>
+                    </div>
+
+                    <!-- Table View -->
+                    <div id="logTableContainer" tabindex="0" role="region" aria-labelledby="logsTableTitle" class="log-table-wrap">
+                        <table class="log-table">
+                            <caption class="visually-hidden"><%= cfg.title %> execution log entries</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col" class="w-12">#</th>
+                                    <th scope="col" class="w-36">Timestamp (IST)</th>
+                                    <th scope="col" class="w-24">Level</th>
+                                    <th scope="col">Execution Message</th>
+                                    <th scope="col" class="w-24 text-center">Metadata</th>
+                                </tr>
+                            </thead>
+                            <tbody id="logTableBody">
+                                <tr>
+                                    <td colspan="5" class="py-10 text-center text-slate-400 text-xs font-semibold">Loading bot execution logs...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Console Terminal View -->
+                    <div id="logTerminalContainer" class="hidden terminal-box bg-slate-950 text-slate-100 rounded-xl p-4 font-mono text-xs border border-slate-800 space-y-1.5">
+                        <div class="text-slate-400">// Connecting to <%= cfg.title %> log stream...</div>
+                    </div>
+                </section>
+            </div>
+        </main>
+
+        <!-- Native Accessible Modal Dialog for Log Metadata JSON -->
+        <dialog id="logMetaDialog" aria-labelledby="logMetaDialogTitle">
+            <div class="bg-white p-5 space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                    <h3 id="logMetaDialogTitle" class="text-sm font-black text-slate-900 flex items-center gap-2">
+                        <i class="fa-solid fa-code text-blue-600" aria-hidden="true"></i>
+                        <span>Execution Log Metadata (JSON)</span>
+                    </h3>
+                    <button type="button" onclick="document.getElementById('logMetaDialog').close()"
+                            class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                            aria-label="Close Metadata Dialog">
+                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <pre id="logMetaContent" class="bg-slate-950 text-emerald-300 font-mono text-xs p-4 rounded-xl overflow-auto max-h-96 whitespace-pre-wrap break-words"></pre>
+            </div>
+        </dialog>
+
+        <footer class="px-6 py-4 border-t border-slate-200 bg-white text-[11px] text-slate-400 flex flex-wrap justify-between items-center gap-2">
+            <span>AviraCare Automation Suite · Corporate Bot Operations Console</span>
+            <span><%= quietWindow ? ('Daily Quiet Window: ' + quietWindow) : 'Manual &amp; Scheduled Bot Telemetry' %></span>
+        </footer>
+    </div>
+
+    <script>
+        (function initBotConsole() {
+            const BOT_CFG = <%- JSON.stringify({
+                key: cfg.key,
+                title: cfg.title,
+                logCategory: cfg.logCategory,
+                badgeLabel: cfg.badgeLabel,
+                runNowLabel: cfg.runNowLabel,
+                requiresActiveForRunNow: Boolean(cfg.requiresActiveForRunNow),
+                supportsDailySchedule: Boolean(cfg.supportsDailySchedule),
+                supportsTwiceDailySchedule: Boolean(cfg.supportsTwiceDailySchedule),
+                endpoints: cfg.endpoints,
+                initialStatus: {
+                    isBotEnabled: isEnabled,
+                    isRunning: isRunningNow,
+                    syncIntervalMinutes: currentInterval,
+                    scheduleMode,
+                    dailyTimeIst,
+                    dailyTimeLabel,
+                    dailyTime1Ist,
+                    dailyTime2Ist,
+                    dailyTimesLabel,
+                    lastRun: lastRunIso || null,
+                    nextRun: nextRunIso || null,
+                    lastDurationMs: st.lastDurationMs || null,
+                    message: st.message || 'Ready',
+                    lastSummary: st.lastSummary || null,
+                    totalOrdersInDb: st.totalOrdersInDb || 0,
+                    newOrdersAdded: st.newOrdersAdded || 0,
+                    lastFetchedOrder: st.lastFetchedOrder || null,
+                    pushEligibleCount: st.pushEligibleCount || 0,
+                    syncedAviraCount: st.syncedAviraCount || 0,
+                    pendingAviraCount,
+                    pendingOrders: pendingOrdersList,
+                    auditSource,
+                    auditCheckedAt: auditCheckedAtIso || null,
+                    queuedCount: st.queuedCount || 0,
+                    lastPushedOrder: st.lastPushedOrder || null,
+                    customerId: st.customerId || '1613309268',
+                    walletBalance: st.walletBalance || '—',
+                    deliveredCount: st.deliveredCount || 0,
+                    inTransitCount: st.inTransitCount || 0,
+                    quietHoursWindow: st.quietHoursWindow || null,
+                    isInQuietHours: Boolean(st.isInQuietHours)
+                }
+            }) %>;
+
+            let botState = { ...BOT_CFG.initialStatus };
+            let logsList = [];
+            let logViewMode = 'table';
+            let isLivePolling = true;
+            let pollHandle = null;
+            let countdownHandle = null;
+            let searchDebounce = null;
+
+            const istDateFmt = new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true
+            });
+
+            function announce(text) {
+                const el = document.getElementById('botLiveAnnouncer');
+                if (el) el.textContent = text;
+            }
+
+            function escapeHtml(str) {
+                return String(str || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            function formatIst(iso) {
+                if (!iso) return null;
+                const d = new Date(iso);
+                if (isNaN(d.getTime())) return null;
+                return istDateFmt.format(d);
+            }
+
+            function renderStatusUI() {
+                const enabled = Boolean(botState.isBotEnabled);
+                const running = Boolean(botState.isRunning || botState.isSyncing || botState.isPushing);
+                const intervalMins = Number(botState.syncIntervalMinutes || 5);
+
+                const badge = document.getElementById('heroStatusBadge');
+                const badgeIcon = document.getElementById('heroStatusIcon');
+                const badgeText = document.getElementById('heroStatusText');
+                if (running) {
+                    badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide border bg-blue-50 border-blue-200 text-blue-800';
+                    badgeIcon.className = 'fa-solid fa-spinner fa-spin text-[11px]';
+                    badgeText.textContent = 'Running Cycle';
+                } else if (enabled && botState.isInQuietHours) {
+                    badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide border bg-indigo-50 border-indigo-200 text-indigo-800';
+                    badgeIcon.className = 'fa-solid fa-moon text-[11px]';
+                    badgeText.textContent = 'Night Sleep (12AM–5AM IST)';
+                } else if (enabled) {
+                    badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide border bg-emerald-50 border-emerald-200 text-emerald-800';
+                    badgeIcon.className = 'fa-solid fa-circle-check text-[11px]';
+                    badgeText.textContent = (BOT_CFG.supportsTwiceDailySchedule && botState.scheduleMode === 'twice_daily')
+                        ? `Active · Twice Daily`
+                        : ((BOT_CFG.supportsDailySchedule && botState.scheduleMode === 'daily_time')
+                            ? `Active · Daily ${botState.dailyTimeLabel || '10:00 PM IST'}`
+                            : 'Active · Scheduled');
+                } else {
+                    badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide border bg-amber-50 border-amber-200 text-amber-800';
+                    badgeIcon.className = 'fa-solid fa-circle-pause text-[11px]';
+                    badgeText.textContent = 'Paused · Manual Only';
+                }
+
+                const toggleBtn = document.getElementById('btnToggleBot');
+                const toggleIcon = document.getElementById('btnToggleIcon');
+                const toggleLabel = document.getElementById('btnToggleLabel');
+                toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+                if (enabled) {
+                    toggleBtn.className = 'control-btn bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900';
+                    toggleIcon.className = 'fa-solid fa-pause text-xs';
+                    toggleLabel.textContent = 'Pause Bot';
+                } else {
+                    toggleBtn.className = 'control-btn bg-emerald-600 hover:bg-emerald-700 border border-emerald-700 text-white shadow-sm';
+                    toggleIcon.className = 'fa-solid fa-play text-xs';
+                    toggleLabel.textContent = 'Start Bot';
+                }
+
+                const runBtn = document.getElementById('btnRunNow');
+                if (runBtn) {
+                    const blocked = BOT_CFG.requiresActiveForRunNow && !enabled;
+                    runBtn.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+                    runBtn.classList.toggle('opacity-60', blocked);
+                }
+
+                const kpiState = document.getElementById('kpiStateValue');
+                kpiState.textContent = enabled ? 'Active' : 'Paused';
+                kpiState.className = `text-lg font-black ${enabled ? 'text-emerald-700' : 'text-amber-700'}`;
+
+                const msgEl = document.getElementById('kpiStatusMessage');
+                msgEl.textContent = botState.message || 'Ready';
+                msgEl.title = botState.message || 'Ready';
+
+                const isDaily = Boolean(BOT_CFG.supportsDailySchedule && botState.scheduleMode === 'daily_time');
+                const isTwiceDaily = Boolean(BOT_CFG.supportsTwiceDailySchedule && botState.scheduleMode === 'twice_daily');
+                const dailyLabel = botState.dailyTimeLabel || '10:00 PM IST';
+                const twiceLabel = botState.dailyTimesLabel || '10:00 AM & 8:00 PM IST';
+                document.getElementById('kpiIntervalValue').textContent = isTwiceDaily
+                    ? `Twice Daily · ${twiceLabel}`
+                    : (isDaily ? `Daily at ${dailyLabel}` : `Every ${intervalMins} min${intervalMins === 1 ? '' : 's'}`);
+                const timingSub = document.getElementById('kpiTimingSubtext');
+                if (timingSub && !botState.quietHoursWindow) {
+                    timingSub.innerHTML = isTwiceDaily
+                        ? `Twice daily (<strong class="text-slate-700">${escapeHtml(twiceLabel)}</strong>) · Skips Delivered`
+                        : (isDaily
+                            ? `Runs automatically everyday at <strong class="text-slate-700">${escapeHtml(dailyLabel)}</strong>`
+                            : 'Persisted in PostgreSQL <code class="font-mono text-[10px] bg-slate-100 px-1 py-0.5 rounded">bot_settings</code>');
+                }
+
+                const lastFmt = formatIst(botState.lastRun);
+                document.getElementById('kpiLastRunTime').textContent = lastFmt || 'Never Executed';
+                document.getElementById('kpiLastDuration').textContent = botState.lastDurationMs
+                    ? `Duration: ${(botState.lastDurationMs / 1000).toFixed(2)}s`
+                    : 'Awaiting execution metrics';
+
+                // Highlight selected preset pill
+                document.querySelectorAll('[data-interval-preset]').forEach((btn) => {
+                    const val = parseInt(btn.getAttribute('data-interval-preset'), 10);
+                    btn.classList.toggle('is-selected', !isDaily && !isTwiceDaily && val === intervalMins);
+                });
+                const btn10pm = document.getElementById('btnPresetDaily10pm');
+                if (btn10pm) {
+                    btn10pm.classList.toggle('is-selected', isDaily && (botState.dailyTimeIst || '22:00') === '22:00');
+                }
+                const btn10_20 = document.getElementById('btnPresetTwice10_20');
+                if (btn10_20) {
+                    btn10_20.classList.toggle('is-selected', isTwiceDaily && botState.dailyTime1Ist === '10:00' && botState.dailyTime2Ist === '20:00');
+                }
+                const btn09_18 = document.getElementById('btnPresetTwice09_18');
+                if (btn09_18) {
+                    btn09_18.classList.toggle('is-selected', isTwiceDaily && botState.dailyTime1Ist === '09:00' && botState.dailyTime2Ist === '18:00');
+                }
+
+                // Bot-specific live DOM telemetry
+                if (BOT_CFG.key === 'analysis' && botState.lastSummary) {
+                    const s = botState.lastSummary;
+                    const elWeeks = document.getElementById('opWeeksCount');
+                    const elOrders = document.getElementById('opOrdersAnalyzed');
+                    const elEbitda = document.getElementById('opEbitdaMargin');
+                    const elSource = document.getElementById('opDataSource');
+                    const elSku = document.getElementById('opTopSku');
+                    if (elWeeks) elWeeks.textContent = s.weeksCount || 0;
+                    if (elOrders) elOrders.textContent = s.totalOrders || 0;
+                    if (elEbitda) elEbitda.textContent = (s.ebitdaMarginPct || 0) + '%';
+                    if (elSource) elSource.textContent = s.source || 'live';
+                    if (elSku) elSku.textContent = s.topProductName || 'N/A';
+                } else if (BOT_CFG.key === 'order') {
+                    const elTotal = document.getElementById('opTotalOrdersDb');
+                    const elAdded = document.getElementById('opNewOrdersAdded');
+                    const elLatest = document.getElementById('opLatestOrder');
+                    if (elTotal) elTotal.textContent = botState.totalOrdersInDb ?? 0;
+                    if (elAdded) elAdded.textContent = botState.newOrdersAdded ?? 0;
+                    if (elLatest) elLatest.textContent = botState.lastFetchedOrder || 'N/A';
+                } else if (BOT_CFG.key === 'tracking') {
+                    const elElig = document.getElementById('opPushEligible');
+                    const elSynced = document.getElementById('opSyncedAvira');
+                    const elQueue = document.getElementById('opQueuedCount');
+                    const elLast = document.getElementById('opLastPushedOrd');
+                    if (elElig) elElig.textContent = botState.pushEligibleCount ?? 0;
+                    if (elSynced) elSynced.textContent = botState.syncedAviraCount ?? 0;
+                    if (elQueue) elQueue.textContent = botState.queuedCount ?? 0;
+                    if (elLast) elLast.textContent = botState.lastPushedOrder || 'None';
+
+                    const pCount = Number(botState.pendingAviraCount || 0);
+                    const banner = document.getElementById('pendingAviraBanner');
+                    const pNum = document.getElementById('opPendingAvira');
+                    const pCap = document.getElementById('opPendingAviraCaption');
+                    const pMeta = document.getElementById('pendingAuditMeta');
+                    const pList = document.getElementById('pendingAviraListWrap');
+                    if (pNum) {
+                        pNum.textContent = pCount;
+                        pNum.className = `text-2xl font-black font-mono tabular-nums ${pCount > 0 ? 'text-amber-900' : 'text-emerald-800'}`;
+                    }
+                    if (pCap) {
+                        pCap.textContent = pCount > 0
+                            ? 'tracking number(s) pending update'
+                            : 'all tracking numbers synced';
+                        pCap.className = `text-xs font-bold ${pCount > 0 ? 'text-amber-800' : 'text-emerald-700'}`;
+                    }
+                    if (banner) {
+                        banner.className = `p-3.5 rounded-xl border ${pCount > 0 ? 'bg-amber-50/80 border-amber-200' : 'bg-emerald-50/70 border-emerald-200'} space-y-2.5`;
+                    }
+                    if (pMeta) {
+                        const srcTxt = botState.auditSource === 'db_estimate'
+                            ? 'DB estimate'
+                            : (botState.auditSource === 'cached_fallback' ? 'Cached Avira check' : 'Live Avira comparison');
+                        const checkedTxt = formatIst(botState.auditCheckedAt);
+                        pMeta.textContent = checkedTxt ? `${srcTxt} · Checked ${checkedTxt}` : srcTxt;
+                    }
+                    if (pList) {
+                        const items = Array.isArray(botState.pendingOrders) ? botState.pendingOrders : [];
+                        if (items.length > 0 && pCount > 0) {
+                            pList.classList.remove('hidden');
+                            pList.innerHTML = items.map((p) => `
+                                <button type="button"
+                                        data-order-no="${escapeHtml(p.order_no)}"
+                                        onclick="selectSinglePushOrder(this.dataset.orderNo)"
+                                        class="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-amber-50/70 transition-colors cursor-pointer">
+                                    <span class="font-mono font-bold text-[11px] text-slate-900">${escapeHtml(p.order_no)}</span>
+                                    <span class="font-mono text-[11px] text-blue-700 truncate">${escapeHtml(p.tracking)}</span>
+                                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 flex-shrink-0">${escapeHtml(p.currentStatus || 'PENDING')}</span>
+                                </button>
+                            `).join('');
+                        } else {
+                            pList.classList.add('hidden');
+                            pList.innerHTML = '';
+                        }
+                    }
+                } else if (BOT_CFG.key === 'indiapost') {
+                    const elCust = document.getElementById('opIpCustomerId');
+                    const elWal = document.getElementById('opIpWallet');
+                    const elDel = document.getElementById('opIpDelivered');
+                    const elTr = document.getElementById('opIpInTransit');
+                    if (elCust) elCust.textContent = botState.customerId || '1613309268';
+                    if (elWal) elWal.textContent = botState.walletBalance || '—';
+                    if (elDel) elDel.textContent = botState.deliveredCount ?? 0;
+                    if (elTr) elTr.textContent = botState.inTransitCount ?? 0;
+                }
+
+                updateCountdownUI();
+            }
+
+            function updateCountdownUI() {
+                const cdEl = document.getElementById('kpiNextCountdown');
+                const tgtEl = document.getElementById('kpiNextTargetTime');
+                if (!botState.isBotEnabled) {
+                    cdEl.textContent = 'Paused';
+                    cdEl.className = 'text-lg font-black text-amber-700 font-mono tabular-nums';
+                    tgtEl.textContent = 'Enable Start Bot to activate timer';
+                    return;
+                }
+
+                if (botState.isRunning || botState.isSyncing || botState.isPushing) {
+                    cdEl.textContent = 'Running Now';
+                    cdEl.className = 'text-lg font-black text-blue-700 font-mono tabular-nums';
+                    tgtEl.textContent = 'Executing cycle...';
+                    return;
+                }
+
+                if (!botState.nextRun) {
+                    const isTwice = Boolean(BOT_CFG.supportsTwiceDailySchedule && botState.scheduleMode === 'twice_daily');
+                    const isDaily = Boolean(BOT_CFG.supportsDailySchedule && botState.scheduleMode === 'daily_time');
+                    cdEl.textContent = isTwice
+                        ? 'Twice Daily'
+                        : (isDaily
+                            ? `Daily ${botState.dailyTimeLabel || '10:00 PM IST'}`
+                            : `Every ${botState.syncIntervalMinutes || 5}m`);
+                    cdEl.className = 'text-lg font-black text-indigo-700 font-mono tabular-nums';
+                    tgtEl.textContent = isTwice ? (botState.dailyTimesLabel || '10:00 AM & 8:00 PM IST') : 'Timer initialized on server';
+                    return;
+                }
+
+                const diffSec = Math.max(0, Math.floor((new Date(botState.nextRun).getTime() - Date.now()) / 1000));
+                const hrs = Math.floor(diffSec / 3600);
+                const mins = Math.floor((diffSec % 3600) / 60);
+                const secs = diffSec % 60;
+                cdEl.textContent = hrs > 0
+                    ? `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`
+                    : `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+                cdEl.className = `text-lg font-black ${botState.isInQuietHours ? 'text-slate-700' : 'text-indigo-700'} font-mono tabular-nums`;
+                tgtEl.textContent = botState.isInQuietHours
+                    ? `Resumes at ${formatIst(botState.nextRun) || '5:00 AM IST'}`
+                    : `Next IST: ${formatIst(botState.nextRun) || '--'}`;
+            }
+
+            async function fetchBotStatus() {
+                try {
+                    const res = await fetch(BOT_CFG.endpoints.status);
+                    const data = await res.json();
+                    const s = data.status ? { ...data, ...data.status } : data;
+                    if (s && data.success !== false) {
+                        botState = {
+                            ...botState,
+                            ...s,
+                            isBotEnabled: s.isBotEnabled !== undefined ? Boolean(s.isBotEnabled) : Boolean(s.isAutoSyncEnabled),
+                            isRunning: Boolean(s.isRunning || s.isSyncing || s.isPushing)
+                        };
+                        renderStatusUI();
+                    }
+                } catch (e) {}
+            }
+
+            async function fetchBotLogs() {
+                try {
+                    const icon = document.getElementById('refreshLogIcon');
+                    icon?.classList.add('fa-spin');
+                    const level = document.getElementById('logLevelSelect')?.value || 'ALL';
+                    const search = document.getElementById('logSearchInput')?.value || '';
+                    const qs = new URLSearchParams({
+                        category: BOT_CFG.logCategory,
+                        level,
+                        search,
+                        limit: '150'
+                    });
+                    const res = await fetch(`/admin/api/logs?${qs.toString()}`);
+                    const data = await res.json();
+                    if (data.success) {
+                        logsList = data.logs || [];
+                        const st = (data.stats && data.stats[BOT_CFG.logCategory]) || {};
+                        document.getElementById('logStatTotal').textContent = st.total ?? logsList.length;
+                        document.getElementById('logStatSuccess').textContent = st.success ?? 0;
+                        document.getElementById('logStatWarn').textContent = st.warnings ?? 0;
+                        document.getElementById('logStatError').textContent = st.errors ?? 0;
+                        renderLogsUI();
+                    }
+                } catch (e) {}
+                finally {
+                    document.getElementById('refreshLogIcon')?.classList.remove('fa-spin');
+                }
+            }
+
+            function renderLevelBadge(level) {
+                if (level === 'SUCCESS') return '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold uppercase">SUCCESS</span>';
+                if (level === 'WARN') return '<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold uppercase">WARN</span>';
+                if (level === 'ERROR') return '<span class="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-extrabold uppercase">ERROR</span>';
+                return '<span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-extrabold uppercase">INFO</span>';
+            }
+
+            function renderLogsUI() {
+                const tbody = document.getElementById('logTableBody');
+                const term = document.getElementById('logTerminalContainer');
+
+                if (!logsList.length) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="py-10 text-center text-slate-400 text-xs font-semibold">No execution logs recorded yet for this bot.</td></tr>';
+                    term.innerHTML = '<div class="text-slate-400">// No execution logs recorded yet.</div>';
+                    return;
+                }
+
+                tbody.innerHTML = logsList.map((item, idx) => {
+                    const istStr = formatIst(item.timestamp) || item.timestamp;
+                    const hasMeta = item.meta && Object.keys(item.meta).length > 0;
+                    const metaCell = hasMeta
+                        ? `<button type="button" onclick="openLogMeta(${idx})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[10px] font-bold cursor-pointer">View JSON</button>`
+                        : '<span class="text-slate-300 font-mono text-[10px]">—</span>';
+                    return `
+                        <tr>
+                            <td class="text-slate-400 font-mono tabular-nums">${idx + 1}</td>
+                            <td class="font-mono text-[11px] text-slate-700 tabular-nums whitespace-nowrap">${escapeHtml(istStr)}</td>
+                            <td>${renderLevelBadge(item.level)}</td>
+                            <td class="text-slate-900 font-medium break-words">${escapeHtml(item.message)}</td>
+                            <td class="text-center">${metaCell}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                term.innerHTML = logsList.map((item) => {
+                    const istStr = formatIst(item.timestamp) || item.timestamp;
+                    const clr = item.level === 'SUCCESS'
+                        ? 'text-emerald-400'
+                        : (item.level === 'WARN' ? 'text-amber-400' : (item.level === 'ERROR' ? 'text-rose-400' : 'text-sky-400'));
+                    const metaTxt = (item.meta && Object.keys(item.meta).length > 0)
+                        ? ` <span class="text-slate-500">${escapeHtml(JSON.stringify(item.meta))}</span>`
+                        : '';
+                    return `
+                        <div class="flex items-start gap-2 leading-relaxed">
+                            <span class="text-slate-500 flex-shrink-0">[${escapeHtml(istStr)}]</span>
+                            <span class="${clr} font-bold flex-shrink-0">[${escapeHtml(item.level)}]</span>
+                            <span class="text-slate-100 break-words">${escapeHtml(item.message)}${metaTxt}</span>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            window.openLogMeta = function(idx) {
+                const entry = logsList[idx];
+                if (!entry) return;
+                document.getElementById('logMetaContent').textContent = JSON.stringify(entry.meta || {}, null, 2);
+                const dlg = document.getElementById('logMetaDialog');
+                if (dlg && typeof dlg.showModal === 'function') {
+                    dlg.showModal();
+                }
+            };
+
+            window.setLogView = function(mode) {
+                logViewMode = mode;
+                const tblWrap = document.getElementById('logTableContainer');
+                const termWrap = document.getElementById('logTerminalContainer');
+                const btnTbl = document.getElementById('btnViewTable');
+                const btnTerm = document.getElementById('btnViewTerminal');
+                if (mode === 'terminal') {
+                    tblWrap.classList.add('hidden');
+                    termWrap.classList.remove('hidden');
+                    btnTerm.className = 'px-2.5 py-1.5 rounded-lg bg-white text-blue-700 shadow-2xs text-xs font-extrabold cursor-pointer';
+                    btnTbl.className = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-bold cursor-pointer';
+                } else {
+                    termWrap.classList.add('hidden');
+                    tblWrap.classList.remove('hidden');
+                    btnTbl.className = 'px-2.5 py-1.5 rounded-lg bg-white text-blue-700 shadow-2xs text-xs font-extrabold cursor-pointer';
+                    btnTerm.className = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 text-xs font-bold cursor-pointer';
+                }
+            };
+
+            window.scheduleLogSearch = function() {
+                clearTimeout(searchDebounce);
+                searchDebounce = setTimeout(fetchBotLogs, 220);
+            };
+
+            window.refreshAll = async function() {
+                await Promise.all([fetchBotStatus(), fetchBotLogs()]);
+            };
+
+            window.clearBotLogs = async function() {
+                if (!confirm(`Clear all execution logs for ${BOT_CFG.title}?`)) return;
+                const res = await fetch('/admin/api/logs/clear', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ category: BOT_CFG.logCategory })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    announce(`${BOT_CFG.title} logs cleared.`);
+                    await fetchBotLogs();
+                }
+            };
+
+            async function saveTimingMinutes(minutes) {
+                const parsed = parseInt(minutes, 10);
+                if (isNaN(parsed) || parsed < 1 || parsed > 1440) {
+                    alert('Please enter an interval between 1 and 1440 minutes.');
+                    return;
+                }
+                const btn = document.getElementById('btnSaveInterval');
+                btn.disabled = true;
+                try {
+                    const res = await fetch(BOT_CFG.endpoints.setInterval, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ minutes: parsed })
+                    });
+                    const data = await res.json();
+                    if (!data.success) throw new Error(data.msg || data.message || 'Failed to save timing');
+                    document.getElementById('customIntervalInput').value = parsed;
+                    botState.syncIntervalMinutes = data.syncIntervalMinutes || parsed;
+                    botState.scheduleMode = data.scheduleMode || 'interval';
+                    if (data.nextRun !== undefined) botState.nextRun = data.nextRun;
+                    renderStatusUI();
+                    announce(data.message || `Timing saved to ${parsed} minutes.`);
+                    await fetchBotLogs();
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    btn.disabled = false;
+                }
+            }
+
+            async function saveDailyTime(rawTime) {
+                if (!BOT_CFG.endpoints.setDailyTime) return;
+                const val = String(rawTime || '').trim();
+                if (!/^\d{1,2}:\d{2}$/.test(val)) {
+                    alert('Please choose a valid HH:MM time (e.g. 22:00 for 10:00 PM IST).');
+                    return;
+                }
+                const btn = document.getElementById('btnSaveDailyTime');
+                if (btn) btn.disabled = true;
+                try {
+                    const res = await fetch(BOT_CFG.endpoints.setDailyTime, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ dailyTime: val })
+                    });
+                    const data = await res.json();
+                    if (!data.success) throw new Error(data.msg || data.message || 'Failed to save daily schedule');
+                    const input = document.getElementById('dailyTimeInput');
+                    if (input && data.dailyTimeIst) input.value = data.dailyTimeIst;
+                    botState.scheduleMode = data.scheduleMode || 'daily_time';
+                    botState.dailyTimeIst = data.dailyTimeIst || val;
+                    botState.dailyTimeLabel = data.dailyTimeLabel || botState.dailyTimeLabel;
+                    if (data.nextRun !== undefined) botState.nextRun = data.nextRun;
+                    if (data.message) botState.message = data.message;
+                    renderStatusUI();
+                    announce(data.message || `Daily schedule saved to ${botState.dailyTimeLabel}.`);
+                    await fetchBotLogs();
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    if (btn) btn.disabled = false;
+                }
+            }
+
+            window.applyDailyTime = function(hhmm) {
+                const input = document.getElementById('dailyTimeInput');
+                if (input) input.value = hhmm;
+                saveDailyTime(hhmm);
+            };
+
+            const dailyFormEl = document.getElementById('dailyTimeForm');
+            if (dailyFormEl) {
+                dailyFormEl.addEventListener('submit', function(e) {
+                    e.preventDefault();
+                    saveDailyTime(document.getElementById('dailyTimeInput')?.value);
+                });
+            }
+
+            async function saveTwiceDailyTimes(rawTime1, rawTime2) {
+                if (!BOT_CFG.endpoints.setDailyTimes) return;
+                const t1 = String(rawTime1 || '').trim();
+                const t2 = String(rawTime2 || '').trim();
+                if (!/^\d{1,2}:\d{2}$/.test(t1) || !/^\d{1,2}:\d{2}$/.test(t2)) {
+                    alert('Please choose valid HH:MM times for both runs.');
+                    return;
+                }
+                const btn = document.getElementById('btnSaveTwiceDaily');
+                if (btn) btn.disabled = true;
+                try {
+                    const res = await fetch(BOT_CFG.endpoints.setDailyTimes, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ time1: t1, time2: t2 })
+                    });
+                    const data = await res.json();
+                    if (!data.success) throw new Error(data.msg || data.message || 'Failed to save twice-daily schedule');
+                    const i1 = document.getElementById('dailyTime1Input');
+                    const i2 = document.getElementById('dailyTime2Input');
+                    if (i1 && data.dailyTime1Ist) i1.value = data.dailyTime1Ist;
+                    if (i2 && data.dailyTime2Ist) i2.value = data.dailyTime2Ist;
+                    botState.scheduleMode = data.scheduleMode || 'twice_daily';
+                    botState.dailyTime1Ist = data.dailyTime1Ist || t1;
+                    botState.dailyTime2Ist = data.dailyTime2Ist || t2;
+                    botState.dailyTimesLabel = data.dailyTimesLabel || botState.dailyTimesLabel;
+                    if (data.nextRun !== undefined) botState.nextRun = data.nextRun;
+                    if (data.message) botState.message = data.message;
+                    renderStatusUI();
+                    announce(data.message || `Twice-daily schedule saved (${botState.dailyTimesLabel}).`);
+                    await fetchBotLogs();
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    if (btn) btn.disabled = false;
+                }
+            }
+
+            window.applyTwiceDailyTimes = function(t1, t2) {
+                const i1 = document.getElementById('dailyTime1Input');
+                const i2 = document.getElementById('dailyTime2Input');
+                if (i1) i1.value = t1;
+                if (i2) i2.value = t2;
+                saveTwiceDailyTimes(t1, t2);
+            };
+
+            const twiceDailyFormEl = document.getElementById('twiceDailyTimeForm');
+            if (twiceDailyFormEl) {
+                twiceDailyFormEl.addEventListener('submit', function(e) {
+                    e.preventDefault();
+                    saveTwiceDailyTimes(
+                        document.getElementById('dailyTime1Input')?.value,
+                        document.getElementById('dailyTime2Input')?.value
+                    );
+                });
+            }
+
+            window.applyPresetInterval = function(mins) {
+                saveTimingMinutes(mins);
+            };
+
+            document.getElementById('intervalForm').addEventListener('submit', function(e) {
+                e.preventDefault();
+                saveTimingMinutes(document.getElementById('customIntervalInput').value);
+            });
+
+            document.getElementById('btnToggleBot').addEventListener('click', async function() {
+                const nextEnabled = !botState.isBotEnabled;
+                this.disabled = true;
+                try {
+                    const res = await fetch(BOT_CFG.endpoints.toggle, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled: nextEnabled })
+                    });
+                    const data = await res.json();
+                    if (!data.success) throw new Error(data.msg || data.message || 'Failed to toggle bot');
+                    botState.isBotEnabled = data.isBotEnabled !== undefined ? Boolean(data.isBotEnabled) : Boolean(data.isAutoSyncEnabled);
+                    if (data.scheduleMode) botState.scheduleMode = data.scheduleMode;
+                    if (data.dailyTimeIst) botState.dailyTimeIst = data.dailyTimeIst;
+                    if (data.dailyTimeLabel) botState.dailyTimeLabel = data.dailyTimeLabel;
+                    if (data.dailyTime1Ist) botState.dailyTime1Ist = data.dailyTime1Ist;
+                    if (data.dailyTime2Ist) botState.dailyTime2Ist = data.dailyTime2Ist;
+                    if (data.dailyTimesLabel) botState.dailyTimesLabel = data.dailyTimesLabel;
+                    if (data.nextRun !== undefined) botState.nextRun = data.nextRun;
+                    if (data.message) botState.message = data.message;
+                    renderStatusUI();
+                    announce(data.message || `${BOT_CFG.title} is now ${botState.isBotEnabled ? 'Active' : 'Paused'}`);
+                    await refreshAll();
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    this.disabled = false;
+                }
+            });
+
+            document.getElementById('btnRunNow').addEventListener('click', async function() {
+                if (BOT_CFG.requiresActiveForRunNow && !botState.isBotEnabled) {
+                    alert(`${BOT_CFG.title} is currently PAUSED. Click "Start Bot" first to authorize bulk tracking pushes.`);
+                    return;
+                }
+                const icon = document.getElementById('btnRunNowIcon');
+                icon.className = 'fa-solid fa-spinner fa-spin text-xs text-amber-300';
+                try {
+                    const res = await fetch(BOT_CFG.endpoints.runNow, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                    const data = await res.json();
+                    if (!data.success) {
+                        alert(data.msg || data.message || 'Unable to trigger bot');
+                    } else {
+                        botState.isRunning = true;
+                        botState.message = data.msg || data.message || 'Running manual cycle...';
+                        renderStatusUI();
+                        announce(botState.message);
+                        setTimeout(refreshAll, 1500);
+                    }
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    icon.className = 'fa-solid fa-bolt text-xs text-amber-300';
+                }
+            });
+
+            document.getElementById('btnToggleLogPoll').addEventListener('click', function() {
+                isLivePolling = !isLivePolling;
+                this.setAttribute('aria-pressed', isLivePolling ? 'true' : 'false');
+                const dot = document.getElementById('logPollDot');
+                const lbl = document.getElementById('logPollLabel');
+                if (isLivePolling) {
+                    this.className = 'inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer transition-colors';
+                    dot.className = 'h-2 w-2 rounded-full bg-emerald-500 animate-pulse';
+                    lbl.textContent = 'Live: ON (3s)';
+                    startPolling();
+                } else {
+                    this.className = 'inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 text-xs font-bold cursor-pointer transition-colors';
+                    dot.className = 'h-2 w-2 rounded-full bg-slate-400';
+                    lbl.textContent = 'Live: Paused';
+                    stopPolling();
+                }
+            });
+
+            // Bot-specific operational handlers
+            window.triggerOrderDetailsEnrich = async function() {
+                const btn = document.getElementById('btnOrderSyncMissingDetails');
+                if (!btn) return;
+                btn.disabled = true;
+                try {
+                    const res = await fetch('/admin/api/orders-v2/sync-details', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ scope: 'pending', limit: 25 })
+                    });
+                    const data = await res.json();
+                    announce(data.message || `Enriched ${data.enrichedCount || 0} orders.`);
+                    await refreshAll();
+                } catch (err) {
+                    alert(err.message);
+                } finally {
+                    btn.disabled = false;
+                }
+            };
+
+            window.selectSinglePushOrder = function(orderNo) {
+                const input = document.getElementById('singlePushOrderNo');
+                if (input && orderNo) {
+                    input.value = String(orderNo).trim().toUpperCase();
+                    input.focus();
+                }
+            };
+
+            window.refreshPendingAviraCount = async function() {
+                const btn = document.getElementById('btnRefreshPendingAvira');
+                const icon = document.getElementById('refreshPendingIcon');
+                if (btn) btn.disabled = true;
+                if (icon) icon.classList.add('fa-spin');
+                try {
+                    const res = await fetch('/admin/api/avg-tracking-bot/refresh-pending', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: '{}'
+                    });
+                    const data = await res.json();
+                    if (data.success) {
+                        botState = { ...botState, ...data };
+                        renderStatusUI();
+                        announce(`Remaining pending tracking numbers on Avira Global: ${data.pendingAviraCount ?? 0}`);
+                    }
+                } catch (err) {
+                    alert('Could not refresh pending count: ' + err.message);
+                } finally {
+                    if (btn) btn.disabled = false;
+                    if (icon) icon.classList.remove('fa-spin');
+                }
+            };
+
+            const singlePushForm = document.getElementById('singlePushForm');
+            if (singlePushForm) {
+                singlePushForm.addEventListener('submit', async function(e) {
+                    e.preventDefault();
+                    const input = document.getElementById('singlePushOrderNo');
+                    const btn = document.getElementById('btnSinglePush');
+                    const out = document.getElementById('singlePushResult');
+                    const ord = String(input.value || '').trim().toUpperCase();
+                    if (!ord) return;
+
+                    btn.disabled = true;
+                    out.classList.remove('hidden', 'text-emerald-700', 'text-rose-700');
+                    out.classList.add('text-slate-600');
+                    out.textContent = `Pushing ${ord} to Avira Global...`;
+
+                    try {
+                        const res = await fetch('/admin/api/avg-tracking-bot/push-single', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ orderNo: ord, force: true })
+                        });
+                        const data = await res.json();
+                        if (data.success && !data.skipped) {
+                            out.classList.remove('text-slate-600');
+                            out.classList.add('text-emerald-700');
+                            out.textContent = `Synced ${data.order_no} -> ${data.tracking} (${data.status})`;
+                        } else if (data.skipped) {
+                            out.classList.remove('text-slate-600');
+                            out.classList.add('text-amber-700');
+                            out.textContent = `Skipped (${data.reason || 'already up-to-date'})`;
+                        } else {
+                            out.classList.remove('text-slate-600');
+                            out.classList.add('text-rose-700');
+                            out.textContent = data.msg || data.reason || 'Push failed';
+                        }
+                        await refreshAll();
+                    } catch (err) {
+                        out.classList.remove('text-slate-600');
+                        out.classList.add('text-rose-700');
+                        out.textContent = err.message;
+                    } finally {
+                        btn.disabled = false;
+                    }
+                });
+            }
+
+            const singleIndiaPostForm = document.getElementById('singleIndiaPostForm');
+            if (singleIndiaPostForm) {
+                singleIndiaPostForm.addEventListener('submit', async function(e) {
+                    e.preventDefault();
+                    const input = document.getElementById('singleIpBarcode');
+                    const btn = document.getElementById('btnSingleIpTrack');
+                    const out = document.getElementById('singleIpResult');
+                    const barcode = String(input.value || '').trim().toUpperCase();
+                    if (!barcode) return;
+
+                    btn.disabled = true;
+                    out.classList.remove('hidden', 'text-emerald-700', 'text-rose-700');
+                    out.classList.add('text-slate-600');
+                    out.textContent = `Tracking ${barcode} on India Post Portal...`;
+
+                    try {
+                        const res = await fetch('/admin/api/indiapost-track-single', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ tracking: barcode })
+                        });
+                        const data = await res.json();
+                        if (data.success && data.normalized) {
+                            const n = data.normalized;
+                            out.classList.remove('text-slate-600');
+                            out.classList.add('text-emerald-700');
+                            out.textContent = `${n.tracking}: ${n.status}${n.destination ? ' · ' + n.destination : ''}${n.deliveryDate ? ' (Delivered ' + n.deliveryDate + ')' : ''}`;
+                        } else {
+                            out.classList.remove('text-slate-600');
+                            out.classList.add('text-rose-700');
+                            out.textContent = data.msg || 'Tracking lookup failed';
+                        }
+                        await refreshAll();
+                    } catch (err) {
+                        out.classList.remove('text-slate-600');
+                        out.classList.add('text-rose-700');
+                        out.textContent = err.message;
+                    } finally {
+                        btn.disabled = false;
+                    }
+                });
+            }
+
+            function startPolling() {
+                stopPolling();
+                pollHandle = setInterval(refreshAll, 3000);
+            }
+
+            function stopPolling() {
+                if (pollHandle) {
+                    clearInterval(pollHandle);
+                    pollHandle = null;
+                }
+            }
+
+            renderStatusUI();
+            fetchBotLogs();
+            startPolling();
+            countdownHandle = setInterval(updateCountdownUI, 1000);
+        })();
+    </script>
+</body>
+</html>

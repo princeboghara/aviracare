@@ -1,0 +1,30 @@
+<%- include('../partials/bot_console_layout', {
+    botStatus,
+    logStats,
+    loadError: typeof loadError !== 'undefined' ? loadError : null,
+    botConfig: {
+        key: 'tracking',
+        title: 'Tracking Update Bot',
+        subtitle: 'Orders Master -> Avira Global Two-Way Tracking & Status Push Bot',
+        breadcrumb: 'Automation / Bots / 3. Tracking Update Bot',
+        description: 'Automatically promotes PACKED orders -> SHIPPED (with India Post barcodes) everyday at 10:00 PM IST (22:00) and PACKED/SHIPPED -> DELIVERED once delivered — leaving PENDING & CONFIRMED orders untouched for your manual control.',
+        badgeLabel: 'Daily 10:00 PM IST',
+        iconClass: 'fa-truck-fast',
+        iconBgClass: 'bg-emerald-50 text-emerald-600 border-emerald-200',
+        logCategory: 'tracking_bot',
+        defaultInterval: 5,
+        supportsDailySchedule: true,
+        defaultDailyTime: '22:00',
+        presets: [2, 5, 10, 15, 30, 60],
+        runNowLabel: 'Push Missing Now',
+        requiresActiveForRunNow: true,
+        operationsTitle: 'Tracking Push & Single-Order Test',
+        endpoints: {
+            status: '/admin/api/avg-tracking-bot/status',
+            toggle: '/admin/api/avg-tracking-bot/toggle',
+            setInterval: '/admin/api/avg-tracking-bot/set-interval',
+            setDailyTime: '/admin/api/avg-tracking-bot/set-daily-time',
+            runNow: '/admin/api/avg-tracking-bot/run-now'
+        }
+    }
+}) %>

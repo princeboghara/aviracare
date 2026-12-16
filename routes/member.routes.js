@@ -5,6 +5,7 @@ const fs = require('fs');
 const db = require('../db');
 const logger = require('../config/logger');
 const trackingApiHandler = require('../api/tracking');
+const orderTrackingApiHandler = require('../api/order-tracking');
 
 // 📄 1. Document Stream / View Endpoint (In-Browser Preview)
 router.get('/api/documents/view/:id', async (req, res) => {
@@ -398,5 +399,8 @@ router.get('/member/downloads', async (req, res) => {
 // =============================================================
 // Compatible with: /v1/api/data/tracking/:id, /api/tracking/:id, /api/tracking
 router.all(['/v1/api/data/tracking/:id', '/api/tracking/:id', '/api/tracking', '/v1/api/data/tracking'], trackingApiHandler);
+
+// Compatible with: /api/order-tracking, /api/order-tracking/:order_no
+router.all(['/api/order-tracking', '/api/order-tracking/:order_no'], orderTrackingApiHandler);
 
 module.exports = router;

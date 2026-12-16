@@ -10,6 +10,10 @@
       "use": "@vercel/node"
     },
     {
+      "src": "api/order-tracking.js",
+      "use": "@vercel/node"
+    },
+    {
       "src": "api/index.js",
       "use": "@vercel/node",
       "config": {
@@ -36,6 +40,14 @@
     {
       "src": "/api/tracking",
       "dest": "/api/tracking.js"
+    },
+    {
+      "src": "/api/order-tracking/(.*)",
+      "dest": "/api/order-tracking.js?order_no=$1"
+    },
+    {
+      "src": "/api/order-tracking",
+      "dest": "/api/order-tracking.js"
     },
     {
       "src": "/(.*)",

@@ -46,23 +46,43 @@
         color: #0f172a;
     }
     .ref-nav-item.active-nav,
-    .ref-nav-item.nav-active {
+    .ref-nav-item.nav-active,
+    .ref-nav-item[aria-current="page"] {
         background: #eff6ff !important;
-        color: #2563eb !important;
+        color: #1d4ed8 !important;
         border: 1px solid #bfdbfe !important;
+        border-inline-start: 3px solid #2563eb !important;
         font-weight: 700 !important;
     }
 
     /* Sub-menu styling */
     .ref-sub-menu {
-        max-height: 0;
-        overflow: hidden;
-        opacity: 0;
-        transition: max-height 0.28s ease, opacity 0.2s ease;
+        list-style: none;
+        margin: 0;
+        padding-block: 0.25rem 0;
     }
-    .ref-accordion-open .ref-sub-menu {
-        max-height: 360px;
-        opacity: 1;
+    .ref-sub-menu[hidden] {
+        display: none;
+    }
+    @supports (interpolate-size: allow-keywords) {
+        @media (prefers-reduced-motion: no-preference) {
+            .ref-sub-menu {
+                display: grid;
+                gap: 0.2rem;
+                block-size: auto;
+                interpolate-size: allow-keywords;
+                clip-path: inset(-6px);
+                transition: block-size 0.24s ease, opacity 0.2s ease, content-visibility 0.24s ease;
+                transition-behavior: allow-discrete;
+            }
+            .ref-sub-menu[hidden] {
+                display: grid;
+                block-size: 0;
+                opacity: 0;
+                padding-block: 0;
+                content-visibility: hidden;
+            }
+        }
     }
     .ref-accordion-open .ref-chevron {
         transform: rotate(180deg);
@@ -72,22 +92,31 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        padding: 0.5rem 0.75rem;
-        color: #64748b;
+        min-block-size: 36px;
+        padding: 0.45rem 0.75rem;
+        color: #475569;
         font-size: 0.75rem;
         font-weight: 600;
         border-radius: 0.625rem;
+        border: 1px solid transparent;
         transition: all 0.15s ease;
     }
     .ref-sub-link:hover {
         color: #0f172a;
         background: #f1f5f9;
     }
-    .ref-sub-link.active-sub {
+    .ref-sub-link.active-sub,
+    .ref-sub-link[aria-current="page"] {
         background: #eff6ff !important;
-        color: #2563eb !important;
-        border: 1px solid #bfdbfe !important;
+        color: #1d4ed8 !important;
+        border-color: #bfdbfe !important;
+        border-inline-start: 3px solid #2563eb !important;
         font-weight: 700 !important;
+    }
+
+    aside :where(a, button):focus-visible {
+        outline: 2px solid #2563eb;
+        outline-offset: 2px;
     }
 
     .sidebar-scroll::-webkit-scrollbar { width: 3px; }
@@ -168,20 +197,55 @@
                 <span>Financial &amp; EBITDA</span>
             </a>
 
-            <!-- 6. Master Database -->
-            <a href="/admin/master-database" class="ref-nav-item">
-                <i class="fa-solid fa-database text-sm w-4 text-center"></i>
-                <span>Master DB</span>
+            <!-- 5b. Article / Consignment Tracking Report -->
+            <a href="/admin/article-report" class="ref-nav-item">
+                <i class="fa-solid fa-envelope-open-text text-sm w-4 text-center text-rose-600"></i>
+                <span>Article Report</span>
             </a>
 
+            <!-- 6. Automation Bots Section -->
+            <div class="ref-accordion-item" id="botsNavGroup">
+                <button type="button"
+                        id="botsMenuTrigger"
+                        onclick="toggleRefAccordion(this)"
+                        aria-expanded="false"
+                        aria-controls="botsSubmenu"
+                        class="ref-nav-item w-full justify-between cursor-pointer text-left">
+                    <span class="flex items-center gap-3">
+                        <i class="fa-solid fa-robot text-sm w-4 text-center text-indigo-600" aria-hidden="true"></i>
+                        <span>Bots</span>
+                    </span>
+                    <i class="fa-solid fa-chevron-down ref-chevron text-[10px] text-slate-400 transition-transform duration-200" aria-hidden="true"></i>
+                </button>
+                <ul id="botsSubmenu" class="ref-sub-menu pl-4 pr-1 space-y-1 mt-1" hidden>
+                    <li>
+                        <a href="/admin/bots/analysis" class="ref-sub-link">
+                            <i class="fa-solid fa-chart-pie text-xs w-4 text-center text-indigo-600" aria-hidden="true"></i>
+                            <span>1. Analysis Bot</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="/admin/bots/order" class="ref-sub-link">
+                            <i class="fa-solid fa-boxes-packing text-xs w-4 text-center text-blue-600" aria-hidden="true"></i>
+                            <span>2. Order Bot</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="/admin/bots/tracking" class="ref-sub-link">
+                            <i class="fa-solid fa-truck-fast text-xs w-4 text-center text-emerald-600" aria-hidden="true"></i>
+                            <span>3. Tracking Update Bot</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="/admin/bots/indiapost" class="ref-sub-link">
+                            <i class="fa-solid fa-envelopes-bulk text-xs w-4 text-center text-rose-600" aria-hidden="true"></i>
+                            <span>4. India Post Bot</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
 
-            <!-- 8. Log Monitor -->
-            <a href="/admin/log-monitor" class="ref-nav-item">
-                <i class="fa-solid fa-terminal text-sm w-4 text-center"></i>
-                <span>Log Monitor</span>
-            </a>
-
-            <!-- 9. Settings -->
+            <!-- 7. Settings -->
             <a href="/admin/settings" class="ref-nav-item">
                 <i class="fa-solid fa-gear text-sm w-4 text-center"></i>
                 <span>Settings</span>
@@ -284,8 +348,14 @@
 
     function toggleRefAccordion(btn) {
         const item = btn.closest('.ref-accordion-item');
-        if (item) {
-            item.classList.toggle('ref-accordion-open');
+        if (!item) return;
+        const willOpen = !item.classList.contains('ref-accordion-open');
+        item.classList.toggle('ref-accordion-open', willOpen);
+        btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        const targetId = btn.getAttribute('aria-controls');
+        const panel = targetId ? document.getElementById(targetId) : item.querySelector('.ref-sub-menu');
+        if (panel) {
+            panel.hidden = !willOpen;
         }
     }
 
@@ -312,10 +382,18 @@
                 (href === '/admin/orders/pending' && (path.startsWith('/admin/orders') || path === '/admin/orders-master')) ||
                 (path === '/admin/manual-entry' && href === '/admin/consignment');
             if (isMatch) {
+                link.setAttribute('aria-current', 'page');
                 link.classList.add(link.classList.contains('ref-sub-link') ? 'active-sub' : 'active-nav');
                 const parentAccordion = link.closest('.ref-accordion-item');
                 if (parentAccordion) {
                     parentAccordion.classList.add('ref-accordion-open');
+                    const trigger = parentAccordion.querySelector('button[aria-controls]');
+                    const submenu = parentAccordion.querySelector('.ref-sub-menu');
+                    if (submenu) submenu.hidden = false;
+                    if (trigger) {
+                        trigger.setAttribute('aria-expanded', 'true');
+                        trigger.classList.add('active-nav');
+                    }
                 }
             }
         });

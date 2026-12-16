@@ -1,0 +1,27 @@
+<%- include('../partials/bot_console_layout', {
+    botStatus,
+    logStats,
+    loadError: typeof loadError !== 'undefined' ? loadError : null,
+    botConfig: {
+        key: 'analysis',
+        title: 'Analysis Bot',
+        subtitle: 'Executive Financial, EBITDA & Product Velocity Automation Engine',
+        breadcrumb: 'Automation / Bots / 1. Analysis Bot',
+        description: 'Automatically refreshes live Avira Global Weekly Business, GST Monthly Summary, Daily CA Sales Register, EBITDA metrics, and Top-Selling product analytics into PostgreSQL snapshots.',
+        badgeLabel: 'Analytics Engine',
+        iconClass: 'fa-chart-pie',
+        iconBgClass: 'bg-indigo-50 text-indigo-600 border-indigo-200',
+        logCategory: 'analysis_bot',
+        defaultInterval: 15,
+        presets: [5, 10, 15, 30, 60, 120],
+        runNowLabel: 'Run Analysis Now',
+        requiresActiveForRunNow: false,
+        operationsTitle: 'Executive Snapshot Metrics',
+        endpoints: {
+            status: '/admin/api/analysis-bot/status',
+            toggle: '/admin/api/analysis-bot/toggle',
+            setInterval: '/admin/api/analysis-bot/set-interval',
+            runNow: '/admin/api/analysis-bot/run-now'
+        }
+    }
+}) %>

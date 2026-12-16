@@ -1,0 +1,31 @@
+<%- include('../partials/bot_console_layout', {
+    botStatus,
+    logStats,
+    loadError: typeof loadError !== 'undefined' ? loadError : null,
+    botConfig: {
+        key: 'indiapost',
+        title: 'India Post Bot',
+        subtitle: 'India Post Bulk Customer Portal Automated Login, Tracking & Delivery Status Sync',
+        breadcrumb: 'Automation / Bots / 4. India Post Bot',
+        description: 'Logs directly into your India Post Bulk Customer Self-Service Portal (Customer ID 1613309268) twice daily (default 10:00 AM & 8:00 PM IST), skips already Delivered parcels, updates PostgreSQL, and automatically marks newly Delivered orders as DELIVERED on Avira Global.',
+        badgeLabel: 'Twice Daily (IST)',
+        iconClass: 'fa-envelopes-bulk',
+        iconBgClass: 'bg-rose-50 text-rose-600 border-rose-200',
+        logCategory: 'indiapost_bot',
+        defaultInterval: 60,
+        supportsTwiceDailySchedule: true,
+        defaultDailyTime1: '10:00',
+        defaultDailyTime2: '20:00',
+        presets: [15, 30, 60, 120, 360, 720],
+        runNowLabel: 'Track & Update All Now',
+        requiresActiveForRunNow: false,
+        operationsTitle: 'India Post Portal & Live Track Test',
+        endpoints: {
+            status: '/admin/api/indiapost-status',
+            toggle: '/admin/api/indiapost-toggle',
+            setInterval: '/admin/api/indiapost-set-interval',
+            setDailyTimes: '/admin/api/indiapost-set-daily-times',
+            runNow: '/admin/api/indiapost-run-now'
+        }
+    }
+}) %>

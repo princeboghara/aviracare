@@ -79,7 +79,13 @@ async function initIndexes() {
             ADD COLUMN IF NOT EXISTS redispatched_at TIMESTAMP,
             ADD COLUMN IF NOT EXISTS status_note TEXT,
             ADD COLUMN IF NOT EXISTS with_order_no VARCHAR(100),
-            ADD COLUMN IF NOT EXISTS tracking_history JSONB DEFAULT '[]'::jsonb;`,
+            ADD COLUMN IF NOT EXISTS tracking_history JSONB DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS india_post_status VARCHAR(80),
+            ADD COLUMN IF NOT EXISTS india_post_event TEXT,
+            ADD COLUMN IF NOT EXISTS india_post_destination VARCHAR(150),
+            ADD COLUMN IF NOT EXISTS india_post_booked_date VARCHAR(40),
+            ADD COLUMN IF NOT EXISTS india_post_delivery_date VARCHAR(40),
+            ADD COLUMN IF NOT EXISTS india_post_synced_at TIMESTAMP;`,
         `CREATE INDEX IF NOT EXISTS idx_orders_master_dispatch_status ON orders_master (dispatch_status);`,
         `CREATE INDEX IF NOT EXISTS idx_orders_master_avg_order_id ON orders_master (avg_order_id);`,
         `CREATE INDEX IF NOT EXISTS idx_orders_master_pincode ON orders_master (pincode);`,
@@ -213,9 +219,9 @@ function ensureOrdersV2Schema() {
                 SELECT COUNT(*)::int AS cnt
                 FROM information_schema.columns
                 WHERE table_name = 'orders_master'
-                  AND column_name IN ('dispatch_status', 'items_json', 'with_order_no', 'tracking_history', 'avg_order_id')
+                  AND column_name IN ('dispatch_status', 'items_json', 'with_order_no', 'tracking_history', 'avg_order_id', 'india_post_status')
             `);
-            if ((check.rows[0]?.cnt || 0) >= 5) {
+            if ((check.rows[0]?.cnt || 0) >= 6) {
                 return true;
             }
             return initIndexes();

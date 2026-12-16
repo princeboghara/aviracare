@@ -10,6 +10,7 @@
 const db = require('../db');
 const pool = db.pool || db;
 const logger = require('./logger');
+const { loadBotSettings, saveBotSetting } = require('./bot_settings');
 const {
     parseOrdersTableRows,
     parsePrintBillsHtml,
@@ -29,8 +30,12 @@ class AviraOrderSyncBot {
         this.cachedCookies = null;
         this.cookieExpiry = null;
         this.isSyncing = false;
-        this.isAutoSyncEnabled = true;
+        this.isAutoSyncEnabled = false; // Manual trigger only ("Sync Orders" button) unless started explicitly
         this.intervalHandle = null;
+        this.nextRunAt = null;
+        this.lastDurationMs = null;
+        this.settingsLoaded = false;
+        this.settingsLoadPromise = null;
 
         this.lastSyncStatus = {
             lastRun: null,
@@ -621,6 +626,7 @@ class AviraOrderSyncBot {
         }
 
         this.isSyncing = true;
+        const startedAt = Date.now();
         let totalNewAdded = 0;
 
         try {
@@ -662,29 +668,6 @@ class AviraOrderSyncBot {
                     await this.upsertOrdersChunk(chunk, trackingMap);
                     totalNewAdded += chunk.length;
                 }
-
-                // Refresh Customer directory if any new order belongs to a member not yet in customers table
-                const newMembers = [...new Set(newOrdersToInsert.map(o => (o.member_id || '').toUpperCase().trim()).filter(Boolean))];
-                if (newMembers.length > 0) {
-                    const foundCustRes = await pool.query(
-                        'SELECT UPPER(member_id) as m FROM customers WHERE UPPER(member_id) = ANY($1::varchar[])',
-                        [newMembers]
-                    );
-                    const foundSet = new Set(foundCustRes.rows.map(r => r.m));
-                    if (newMembers.some(m => !foundSet.has(m))) {
-                        try {
-                            const customerSyncBot = require('./customer_sync');
-                            if (!customerSyncBot.isSyncing) {
-                                if (onProgress) {
-                                    onProgress({ step: 'customers', message: 'Syncing customer mobile numbers for new members...', percent: 68 });
-                                }
-                                await customerSyncBot.syncMembers();
-                            }
-                        } catch (custErr) {
-                            console.warn('⚠️ Customer sync during new orders notice:', custErr.message);
-                        }
-                    }
-                }
             }
 
             // Always enrich 100% of newly inserted orders first + up to 50 older Pending orders missing details
@@ -725,6 +708,10 @@ class AviraOrderSyncBot {
 
             const totalInDbRes = await pool.query('SELECT count(*) FROM orders_master');
             const totalInDb = parseInt(totalInDbRes.rows[0].count, 10);
+            this.lastDurationMs = Date.now() - startedAt;
+            if (this.isAutoSyncEnabled) {
+                this.nextRunAt = new Date(Date.now() + Math.max(1, this.syncIntervalMinutes) * 60 * 1000).toISOString();
+            }
 
             this.lastSyncStatus = {
                 lastRun: new Date(),
@@ -738,12 +725,12 @@ class AviraOrderSyncBot {
                 error: null
             };
 
-            logger.aviraglobal(
+            logger.orderBot(
                 'SUCCESS', 
                 totalNewAdded > 0 
                     ? `Incremental Check: Successfully imported ${totalNewAdded} new orders. Total in DB: ${totalInDb}.` 
                     : `Incremental Check: Catalog is 100% up to date. (${totalInDb} orders in DB).`,
-                { newOrdersAdded: totalNewAdded, totalOrdersInDb: totalInDb, mode: 'new' }
+                { newOrdersAdded: totalNewAdded, totalOrdersInDb: totalInDb, mode: 'new', durationMs: this.lastDurationMs }
             );
 
             if (onProgress) {
@@ -764,7 +751,8 @@ class AviraOrderSyncBot {
 
         } catch (err) {
             console.error('❌ [Sync New Orders Error]:', err.message);
-            logger.aviraglobal('ERROR', `Incremental Sync Failed: ${err.message}`, { error: err.message, mode: 'new' });
+            this.lastDurationMs = Date.now() - startedAt;
+            logger.orderBot('ERROR', `Incremental Sync Failed: ${err.message}`, { error: err.message, mode: 'new' });
             this.lastSyncStatus = {
                 lastRun: new Date(),
                 success: false,
@@ -795,6 +783,7 @@ class AviraOrderSyncBot {
         }
 
         this.isSyncing = true;
+        const startedAt = Date.now();
         let totalNewAdded = 0;
 
         try {
@@ -852,6 +841,7 @@ class AviraOrderSyncBot {
             const totalInDbRes = await pool.query('SELECT count(*) FROM orders_master');
             const totalInDb = parseInt(totalInDbRes.rows[0].count, 10);
 
+            this.lastDurationMs = Date.now() - startedAt;
             this.lastSyncStatus = {
                 lastRun: new Date(),
                 success: true,
@@ -862,10 +852,10 @@ class AviraOrderSyncBot {
                 error: null
             };
 
-            logger.aviraglobal(
+            logger.orderBot(
                 'SUCCESS', 
                 `Wipe & Sync All Complete: Successfully imported all ${totalNewAdded} orders in 1 shot. Total in DB: ${totalInDb}.`,
-                { totalOrdersInDb: totalInDb, totalNewAdded, mode: 'wipe_all' }
+                { totalOrdersInDb: totalInDb, totalNewAdded, mode: 'wipe_all', durationMs: this.lastDurationMs }
             );
 
             if (onProgress) {
@@ -884,7 +874,8 @@ class AviraOrderSyncBot {
 
         } catch (err) {
             console.error('❌ [Wipe & Sync All Error]:', err.message);
-            logger.aviraglobal('ERROR', `Wipe & Sync All Failed: ${err.message}`, { error: err.message, mode: 'wipe_all' });
+            this.lastDurationMs = Date.now() - startedAt;
+            logger.orderBot('ERROR', `Wipe & Sync All Failed: ${err.message}`, { error: err.message, mode: 'wipe_all' });
             this.lastSyncStatus = {
                 lastRun: new Date(),
                 success: false,
@@ -903,30 +894,33 @@ class AviraOrderSyncBot {
         }
     }
 
+    async ensureSettingsLoaded() {
+        if (this.settingsLoaded) return;
+        if (!this.settingsLoadPromise) {
+            this.settingsLoadPromise = this.loadSettingsFromDb().finally(() => {
+                this.settingsLoaded = true;
+                this.settingsLoadPromise = null;
+            });
+        }
+        await this.settingsLoadPromise;
+    }
+
     /**
      * 💾 Loads persisted bot configuration from database on boot
      */
     async loadSettingsFromDb() {
         try {
-            await pool.query(`
-                CREATE TABLE IF NOT EXISTS bot_settings (
-                    key VARCHAR(50) PRIMARY KEY,
-                    value TEXT,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-            `);
-            const res = await pool.query("SELECT key, value FROM bot_settings WHERE key IN ('sync_interval_minutes', 'is_auto_sync_enabled')");
-            res.rows.forEach(r => {
-                if (r.key === 'sync_interval_minutes') {
-                    const parsed = parseInt(r.value, 10);
-                    if (!isNaN(parsed) && parsed >= 1 && parsed <= 1440) {
-                        this.syncIntervalMinutes = parsed;
-                    }
+            const settings = await loadBotSettings(['sync_interval_minutes', 'is_auto_sync_enabled']);
+            if (settings.sync_interval_minutes !== undefined) {
+                const parsed = parseInt(settings.sync_interval_minutes, 10);
+                if (!isNaN(parsed) && parsed >= 1 && parsed <= 1440) {
+                    this.syncIntervalMinutes = parsed;
                 }
-                if (r.key === 'is_auto_sync_enabled') {
-                    this.isAutoSyncEnabled = (r.value === 'true' || r.value === '1');
-                }
-            });
+            }
+            if (settings.is_auto_sync_enabled !== undefined) {
+                this.isAutoSyncEnabled = (settings.is_auto_sync_enabled === 'true' || settings.is_auto_sync_enabled === '1');
+            }
+            this.settingsLoaded = true;
         } catch (e) {
             console.warn('⚠️ Could not load bot_settings from DB:', e.message);
         }
@@ -941,12 +935,20 @@ class AviraOrderSyncBot {
             this.intervalHandle = null;
         }
 
+        if (!this.isAutoSyncEnabled) {
+            this.nextRunAt = null;
+            return;
+        }
+
         const intervalMs = Math.max(1, this.syncIntervalMinutes) * 60 * 1000;
+        this.nextRunAt = new Date(Date.now() + intervalMs).toISOString();
+
         this.intervalHandle = setInterval(() => {
             if (!this.isAutoSyncEnabled) {
-                console.log(`⏸️ [Avira Sync Bot] ${this.syncIntervalMinutes}m timer fired but auto-sync is PAUSED. Skipping.`);
+                this.stopBackgroundBot();
                 return;
             }
+            this.nextRunAt = new Date(Date.now() + intervalMs).toISOString();
             this.syncNewOrders().catch(e => console.warn('Background sync notice:', e.message));
         }, intervalMs);
     }
@@ -955,6 +957,7 @@ class AviraOrderSyncBot {
      * ⏱️ Customizes the sync interval in minutes and restarts the background timer
      */
     async setIntervalMinutes(minutes) {
+        await this.ensureSettingsLoaded();
         const parsed = parseInt(minutes, 10);
         if (isNaN(parsed) || parsed < 1 || parsed > 1440) {
             throw new Error('Sync interval must be between 1 and 1440 minutes.');
@@ -963,21 +966,19 @@ class AviraOrderSyncBot {
         this.restartIntervalTimer();
 
         try {
-            await pool.query(`
-                INSERT INTO bot_settings (key, value, updated_at) 
-                VALUES ('sync_interval_minutes', $1, NOW())
-                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
-            `, [parsed.toString()]);
+            await saveBotSetting('sync_interval_minutes', parsed.toString());
         } catch (e) {
             console.warn('Could not persist interval to DB:', e.message);
         }
 
-        logger.aviraglobal('INFO', `Timer interval updated to every ${this.syncIntervalMinutes} minutes.`, { intervalMinutes: this.syncIntervalMinutes });
+        logger.orderBot('INFO', `Timer interval updated to every ${this.syncIntervalMinutes} minutes.`, { intervalMinutes: this.syncIntervalMinutes });
 
         return { 
             success: true, 
             syncIntervalMinutes: this.syncIntervalMinutes, 
             isAutoSyncEnabled: this.isAutoSyncEnabled,
+            isBotEnabled: this.isAutoSyncEnabled,
+            nextRun: this.nextRunAt,
             message: `Sync interval successfully updated to every ${this.syncIntervalMinutes} minutes.` 
         };
     }
@@ -986,23 +987,24 @@ class AviraOrderSyncBot {
      * 🎛️ Explicitly sets the bot start/stop (active/paused) state
      */
     async setBotState(enabled) {
+        await this.ensureSettingsLoaded();
         this.isAutoSyncEnabled = Boolean(enabled);
         console.log(`🎛️ [Avira Sync Bot] Auto-sync state set to: ${this.isAutoSyncEnabled ? `ACTIVE (${this.syncIntervalMinutes}m)` : 'PAUSED'}`);
         
         try {
-            await pool.query(`
-                INSERT INTO bot_settings (key, value, updated_at) 
-                VALUES ('is_auto_sync_enabled', $1, NOW())
-                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
-            `, [this.isAutoSyncEnabled.toString()]);
+            await saveBotSetting('is_auto_sync_enabled', this.isAutoSyncEnabled.toString());
         } catch (e) {}
 
-        logger.aviraglobal('INFO', `Bot daemon state changed to: ${this.isAutoSyncEnabled ? `ACTIVE (${this.syncIntervalMinutes}m)` : 'PAUSED'}.`, { isAutoSyncEnabled: this.isAutoSyncEnabled, intervalMinutes: this.syncIntervalMinutes });
+        this.restartIntervalTimer();
+
+        logger.orderBot('INFO', `Bot daemon state changed to: ${this.isAutoSyncEnabled ? `ACTIVE (${this.syncIntervalMinutes}m)` : 'PAUSED'}.`, { isAutoSyncEnabled: this.isAutoSyncEnabled, intervalMinutes: this.syncIntervalMinutes });
 
         return { 
             success: true,
             isAutoSyncEnabled: this.isAutoSyncEnabled, 
+            isBotEnabled: this.isAutoSyncEnabled,
             syncIntervalMinutes: this.syncIntervalMinutes,
+            nextRun: this.nextRunAt,
             message: this.isAutoSyncEnabled ? `Auto-sync is now Active (every ${this.syncIntervalMinutes} mins)` : 'Auto-sync has been Paused'
         };
     }
@@ -1032,29 +1034,39 @@ class AviraOrderSyncBot {
      * 📊 Returns current sync status
      */
     async getStatus() {
+        await this.ensureSettingsLoaded();
         const totalInDb = await pool.query('SELECT count(*) FROM orders_master').catch(() => ({ rows: [{ count: 0 }] }));
+        const latestRes = await pool.query("SELECT order_no FROM orders_master WHERE order_no IS NOT NULL ORDER BY CASE WHEN order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(order_no FROM 5) AS INTEGER) ELSE id END DESC LIMIT 1").catch(() => ({ rows: [] }));
         return {
             ...this.lastSyncStatus,
             isAutoSyncEnabled: this.isAutoSyncEnabled,
+            isBotEnabled: this.isAutoSyncEnabled,
             totalOrdersInDb: parseInt(totalInDb.rows[0].count, 10),
+            lastFetchedOrder: latestRes.rows[0]?.order_no || null,
             syncIntervalMinutes: this.syncIntervalMinutes,
             baseUrl: this.baseUrl,
             email: this.email,
-            isSyncing: this.isSyncing
+            isSyncing: this.isSyncing,
+            nextRun: this.isAutoSyncEnabled ? this.nextRunAt : null,
+            lastDurationMs: this.lastDurationMs
         };
+    }
+
+    stopBackgroundBot() {
+        if (this.intervalHandle) {
+            clearInterval(this.intervalHandle);
+            this.intervalHandle = null;
+        }
+        this.nextRunAt = null;
     }
 
     /**
      * ⏱️ Starts the automated background timer bot (syncs new orders quietly)
      */
     async startBackgroundBot() {
-        await this.loadSettingsFromDb();
+        await this.ensureSettingsLoaded();
+        this.restartIntervalTimer();
 
-        if (this.intervalHandle) {
-            clearInterval(this.intervalHandle);
-        }
-
-        const intervalMs = Math.max(1, this.syncIntervalMinutes) * 60 * 1000;
         console.log(`🚀 [Avira Sync Bot] Initialized. Auto-checking every ${this.syncIntervalMinutes} minutes (Active: ${this.isAutoSyncEnabled}).`);
 
         // Initial background check after 10 seconds of server boot
@@ -1062,15 +1074,6 @@ class AviraOrderSyncBot {
             if (!this.isAutoSyncEnabled) return;
             this.syncNewOrders().catch(e => console.warn('Background sync notice:', e.message));
         }, 10000);
-
-        // Recurring interval
-        this.intervalHandle = setInterval(() => {
-            if (!this.isAutoSyncEnabled) {
-                console.log(`⏸️ [Avira Sync Bot] ${this.syncIntervalMinutes}-minute timer fired but auto-sync is PAUSED. Skipping.`);
-                return;
-            }
-            this.syncNewOrders().catch(e => console.warn('Background sync notice:', e.message));
-        }, intervalMs);
     }
 }
 

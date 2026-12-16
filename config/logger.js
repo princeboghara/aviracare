@@ -1,13 +1,32 @@
 /**
  * 📜 AviraCare Unified High-Performance Log Monitor
  * Tracks:
- * 1. system - Core software, server boot, database, and API activities.
+ * 1. system       - Core software, server boot, database, and API activities.
  * 2. whatsapp_crm - WhatsApp CRM Chatbot tracking queries & member lookups.
- * 3. aviraglobal - AviraGlobal order sync bot background operations & imports.
+ * 3. aviraglobal  - Combined AviraGlobal bot operations stream.
+ * 4. analysis_bot - Analysis Bot (Financial/EBITDA & Dashboard Intelligence).
+ * 5. order_bot    - Order Sync Bot (AviraGlobal -> Orders Master).
+ * 6. tracking_bot  - Tracking Update Bot (Orders Master -> AviraGlobal).
+ * 7. indiapost_bot - India Post Customer Portal Tracking Bot.
  */
 
 const db = require('../db');
 const pool = db.pool || db;
+
+const ALL_CATEGORIES = ['system', 'whatsapp_crm', 'aviraglobal', 'analysis_bot', 'order_bot', 'tracking_bot', 'indiapost_bot'];
+const BOT_SUB_CATEGORIES = ['analysis_bot', 'order_bot', 'tracking_bot'];
+
+function classifyLegacyAviraEntry(entry) {
+    const msg = String(entry?.message || '').toLowerCase();
+    const meta = entry?.meta || {};
+    if (msg.includes('tracking push bot') || meta.tracking || meta.avgOrderId || meta.pushedCount !== undefined) {
+        return 'tracking_bot';
+    }
+    if (msg.includes('analysis bot') || meta.bot === 'analysis_bot') {
+        return 'analysis_bot';
+    }
+    return 'order_bot';
+}
 
 class Logger {
     constructor() {
@@ -15,7 +34,11 @@ class Logger {
         this.logs = {
             system: [],
             whatsapp_crm: [],
-            aviraglobal: []
+            aviraglobal: [],
+            analysis_bot: [],
+            order_bot: [],
+            tracking_bot: [],
+            indiapost_bot: []
         };
         this.tableInitialized = false;
 
@@ -42,15 +65,15 @@ class Logger {
             `);
             this.tableInitialized = true;
 
-            // Load last 100 logs per category into memory ring-buffer
-            for (const cat of ['system', 'whatsapp_crm', 'aviraglobal']) {
+            // Load last 150 logs per category into memory ring-buffer
+            for (const cat of ALL_CATEGORIES) {
                 const res = await pool.query(
-                    'SELECT id, category, level, message, meta, created_at FROM system_logs WHERE category = $1 ORDER BY id DESC LIMIT 100',
+                    'SELECT id, category, level, message, meta, created_at FROM system_logs WHERE category = $1 ORDER BY id DESC LIMIT 150',
                     [cat]
                 ).catch(() => ({ rows: [] }));
 
                 if (res.rows.length > 0) {
-                    this.logs[cat] = res.rows.map(r => ({
+                    const loaded = res.rows.map(r => ({
                         id: r.id.toString(),
                         category: r.category,
                         level: r.level,
@@ -58,6 +81,10 @@ class Logger {
                         meta: r.meta || {},
                         timestamp: new Date(r.created_at).toISOString()
                     }));
+                    // Preserve any logs recorded during boot before DB load completed
+                    const existingIds = new Set(loaded.map(l => l.id));
+                    const preBoot = (this.logs[cat] || []).filter(l => !existingIds.has(l.id));
+                    this.logs[cat] = [...preBoot, ...loaded].slice(0, this.maxMemoryLogsPerCategory);
                 }
             }
         } catch (err) {
@@ -68,7 +95,7 @@ class Logger {
     log(category, level, message, meta = {}) {
         const cat = this.logs[category] ? category : 'system';
         const entry = {
-            id: Date.now() + '-' + Math.floor(Math.random() * 1000),
+            id: Date.now() + '-' + Math.floor(Math.random() * 10000),
             category: cat,
             level: (level || 'INFO').toUpperCase(),
             message: String(message),
@@ -87,9 +114,16 @@ class Logger {
             pool.query(
                 'INSERT INTO system_logs (category, level, message, meta, created_at) VALUES ($1, $2, $3, $4, NOW())',
                 [cat, entry.level, entry.message, JSON.stringify(entry.meta)]
-            ).catch(err => {
-                // quiet fail to prevent crashing
-            });
+            ).catch(() => {});
+        } else {
+            // Queue DB insert once table initializes so very early bot logs aren't lost
+            this.initDbTable().then(() => {
+                if (!this.tableInitialized) return;
+                return pool.query(
+                    'INSERT INTO system_logs (category, level, message, meta, created_at) VALUES ($1, $2, $3, $4, NOW())',
+                    [cat, entry.level, entry.message, JSON.stringify(entry.meta)]
+                );
+            }).catch(() => {});
         }
 
         return entry;
@@ -107,9 +141,54 @@ class Logger {
         return this.log('aviraglobal', level, message, meta);
     }
 
-    getLogs(category = 'system', filter = {}) {
+    analysisBot(level, message, meta = {}) {
+        return this.log('analysis_bot', level, message, meta);
+    }
+
+    orderBot(level, message, meta = {}) {
+        return this.log('order_bot', level, message, meta);
+    }
+
+    trackingBot(level, message, meta = {}) {
+        return this.log('tracking_bot', level, message, meta);
+    }
+
+    indiaPostBot(level, message, meta = {}) {
+        return this.log('indiapost_bot', level, message, meta);
+    }
+
+    getRawCategoryList(category = 'system') {
         const cat = this.logs[category] ? category : 'system';
-        let list = [...this.logs[cat]];
+        if (cat === 'aviraglobal') {
+            const combined = [
+                ...(this.logs.aviraglobal || []),
+                ...(this.logs.analysis_bot || []),
+                ...(this.logs.order_bot || []),
+                ...(this.logs.tracking_bot || [])
+            ];
+            return combined.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        }
+
+        if (BOT_SUB_CATEGORIES.includes(cat)) {
+            const legacyMatches = (this.logs.aviraglobal || []).filter(
+                (item) => classifyLegacyAviraEntry(item) === cat
+            );
+            const combined = [...(this.logs[cat] || []), ...legacyMatches];
+            const seen = new Set();
+            return combined
+                .filter((item) => {
+                    if (seen.has(item.id)) return false;
+                    seen.add(item.id);
+                    return true;
+                })
+                .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        }
+
+        return [...(this.logs[cat] || [])];
+    }
+
+    getLogs(category = 'system', filter = {}) {
+        let list = this.getRawCategoryList(category);
 
         const { level, search, limit = 100 } = filter;
 
@@ -131,8 +210,8 @@ class Logger {
 
     getStats() {
         const stats = {};
-        for (const cat of ['system', 'whatsapp_crm', 'aviraglobal']) {
-            const list = this.logs[cat] || [];
+        for (const cat of ALL_CATEGORIES) {
+            const list = this.getRawCategoryList(cat);
             stats[cat] = {
                 total: list.length,
                 errors: list.filter(l => l.level === 'ERROR').length,
@@ -146,9 +225,28 @@ class Logger {
 
     async clearLogs(category) {
         const cat = this.logs[category] ? category : 'system';
-        this.logs[cat] = [];
-        if (this.tableInitialized) {
-            await pool.query('DELETE FROM system_logs WHERE category = $1', [cat]).catch(() => {});
+        if (cat === 'aviraglobal') {
+            for (const c of ['aviraglobal', ...BOT_SUB_CATEGORIES]) {
+                this.logs[c] = [];
+            }
+            if (this.tableInitialized) {
+                await pool.query('DELETE FROM system_logs WHERE category = ANY($1::varchar[])', [['aviraglobal', ...BOT_SUB_CATEGORIES]]).catch(() => {});
+            }
+        } else {
+            this.logs[cat] = [];
+            if (BOT_SUB_CATEGORIES.includes(cat)) {
+                this.logs.aviraglobal = (this.logs.aviraglobal || []).filter(
+                    (item) => classifyLegacyAviraEntry(item) !== cat
+                );
+            }
+            if (this.tableInitialized) {
+                await pool.query('DELETE FROM system_logs WHERE category = $1', [cat]).catch(() => {});
+                if (cat === 'tracking_bot') {
+                    await pool.query("DELETE FROM system_logs WHERE category = 'aviraglobal' AND LOWER(message) LIKE '%tracking push bot%'").catch(() => {});
+                } else if (cat === 'order_bot') {
+                    await pool.query("DELETE FROM system_logs WHERE category = 'aviraglobal' AND LOWER(message) NOT LIKE '%tracking push bot%'").catch(() => {});
+                }
+            }
         }
         this.log(cat, 'INFO', `Audit logs cleared for category [${cat}].`);
         return { success: true, category: cat };

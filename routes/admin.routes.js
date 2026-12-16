@@ -114,11 +114,16 @@ async function renderOrdersSectionPage(req, res, activeSection = 'PENDING') {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     try {
         const orderSyncBot = require('../config/order_sync');
-        const ordersRes = await db.getOrdersMasterWithTracking();
-        const syncStatus = await orderSyncBot.getStatus();
+        const avgTrackingBot = require('../config/avg_tracking_push_bot');
+        const [ordersRes, syncStatus, trackingBotStatus] = await Promise.all([
+            db.getOrdersMasterWithTracking(),
+            orderSyncBot.getStatus(),
+            avgTrackingBot.getStatus()
+        ]);
         res.render('admin/orders_master', {
             orders: ordersRes.rows,
             syncStatus,
+            trackingBotStatus,
             activeSection
         });
     } catch (err) {
@@ -126,6 +131,7 @@ async function renderOrdersSectionPage(req, res, activeSection = 'PENDING') {
         res.render('admin/orders_master', {
             orders: [],
             syncStatus: null,
+            trackingBotStatus: null,
             activeSection
         });
     }
@@ -394,6 +400,51 @@ router.get('/log-monitor', checkAdmin, async (req, res) => {
     }
 });
 
+// 🤖 Dedicated Bot Management Consoles (1. Analysis Bot, 2. Order Bot, 3. Tracking Update Bot)
+async function renderBotConsolePage(req, res, { botKey, viewName, modulePath }) {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    try {
+        const bot = require(modulePath);
+        const logger = require('../config/logger');
+        const [botStatus, logStats] = await Promise.all([
+            bot.getStatus(),
+            Promise.resolve(logger.getStats())
+        ]);
+        res.render(viewName, { botStatus, logStats, activeBot: botKey });
+    } catch (err) {
+        console.error(`Bot Console (${botKey}) Render Error:`, err);
+        res.render(viewName, { botStatus: null, logStats: {}, activeBot: botKey, loadError: err.message });
+    }
+}
+
+router.get('/bots', checkAdmin, (req, res) => {
+    res.redirect('/admin/bots/analysis');
+});
+
+router.get('/bots/analysis', checkAdmin, (req, res) => renderBotConsolePage(req, res, {
+    botKey: 'analysis',
+    viewName: 'admin/bot_analysis',
+    modulePath: '../config/analysis_bot'
+}));
+
+router.get('/bots/order', checkAdmin, (req, res) => renderBotConsolePage(req, res, {
+    botKey: 'order',
+    viewName: 'admin/bot_order',
+    modulePath: '../config/order_sync'
+}));
+
+router.get('/bots/tracking', checkAdmin, (req, res) => renderBotConsolePage(req, res, {
+    botKey: 'tracking',
+    viewName: 'admin/bot_tracking',
+    modulePath: '../config/avg_tracking_push_bot'
+}));
+
+router.get('/bots/indiapost', checkAdmin, (req, res) => renderBotConsolePage(req, res, {
+    botKey: 'indiapost',
+    viewName: 'admin/bot_indiapost',
+    modulePath: '../config/indiapost_bot'
+}));
+
 // 📊 Admin Weekly Business & Profit Analysis View (Avira Control /AVGControl/weekly)
 router.get('/weekly-report', checkAdmin, async (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -453,6 +504,60 @@ router.get('/stock', checkAdmin, async (req, res) => {
                 recentLedger: [],
                 unmatchedItems: []
             },
+            loadError: err.message
+        });
+    }
+});
+
+// 📦 Admin Consignment-Wise Article Report View (Fast summary load + on-demand parcel drill-down)
+router.get('/article-report', checkAdmin, async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    try {
+        const { getConsignmentSummary } = require('../config/article_report');
+        const indiaPostBot = require('../config/indiapost_bot');
+        const { formatMultiDailyLabel } = require('../config/schedule_helpers');
+        const [report] = await Promise.all([
+            getConsignmentSummary({
+                search: req.query.search || '',
+                latestLimit: Number(req.query.latestLimit) || 30,
+                forceRefresh: req.query.refresh === '1'
+            }),
+            indiaPostBot.ensureSettingsLoaded()
+        ]);
+        const botStatus = {
+            isBotEnabled: indiaPostBot.isBotEnabled,
+            dailyTimesLabel: formatMultiDailyLabel([indiaPostBot.dailyTime1Ist, indiaPostBot.dailyTime2Ist])
+        };
+        res.render('admin/article_report', {
+            report,
+            botStatus,
+            initialConsignment: req.query.consignment || null
+        });
+    } catch (err) {
+        console.error('Admin Article Report Error:', err);
+        res.render('admin/article_report', {
+            report: {
+                kpis: {
+                    totalArticles: 0,
+                    uniqueBarcodes: 0,
+                    totalConsignments: 0,
+                    deliveredCount: 0,
+                    outForDeliveryCount: 0,
+                    inTransitCount: 0,
+                    dispatchedCount: 0,
+                    returnedCount: 0,
+                    pendingCount: 0,
+                    botSkippedBarcodes: 0,
+                    botActiveTrackBarcodes: 0,
+                    aviraDeliveredMismatchCount: 0
+                },
+                consignments: [],
+                latestDelivered: [],
+                totalDeliveredCount: 0,
+                recentDeliveryDates: []
+            },
+            botStatus: null,
+            initialConsignment: null,
             loadError: err.message
         });
     }

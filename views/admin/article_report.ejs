@@ -1,0 +1,1245 @@
+<%
+    const r = (typeof report !== 'undefined' && report) ? report : { kpis: {}, consignments: [], latestDelivered: [], totalDeliveredCount: 0, recentDeliveryDates: [] };
+    const k = r.kpis || {};
+    const consList = Array.isArray(r.consignments) ? r.consignments : [];
+    const latestList = Array.isArray(r.latestDelivered) ? r.latestDelivered : [];
+    const totalDelivered = Number(r.totalDeliveredCount || latestList.length || 0);
+    const recentDates = Array.isArray(r.recentDeliveryDates) ? r.recentDeliveryDates : [];
+    const st = (typeof botStatus !== 'undefined' && botStatus) ? botStatus : {};
+    const botOn = Boolean(st.isBotEnabled);
+    const botTimes = st.dailyTimesLabel || '10:00 AM & 8:00 PM IST';
+    const initCons = typeof initialConsignment !== 'undefined' && initialConsignment ? String(initialConsignment) : '';
+%>
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth overflow-x-hidden">
+<head>
+    <%- include('../partials/head_meta') %>
+    <title>Consignment-Wise Article Report | India Post - AviraCare</title>
+    <style>
+        body {
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+
+        .corp-card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 1rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        }
+
+        .tabular-nums { font-variant-numeric: tabular-nums; }
+
+        .visually-hidden:where(:not(:focus-within, :active)) {
+            position: absolute !important;
+            clip-path: inset(50%) !important;
+            overflow: hidden !important;
+            width: 1px !important;
+            height: 1px !important;
+            margin: -1px !important;
+            padding: 0 !important;
+            border: 0 !important;
+            white-space: nowrap !important;
+        }
+
+        .skip-link:focus-visible {
+            position: fixed;
+            top: 0.75rem;
+            left: 0.75rem;
+            z-index: 100;
+            background: #1d4ed8;
+            color: #ffffff;
+            padding: 0.625rem 1rem;
+            border-radius: 0.75rem;
+            font-weight: 700;
+            font-size: 0.875rem;
+        }
+
+        .ctrl-btn {
+            min-height: 40px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            padding: 0.45rem 0.9rem;
+            border-radius: 0.75rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+            cursor: pointer;
+        }
+
+        :where(a:any-link, button, input, select, [tabindex]):focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        .filter-pill {
+            min-height: 36px;
+            padding: 0.375rem 0.75rem;
+            border-radius: 0.625rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+            color: #475569;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .filter-pill:hover {
+            border-color: #93c5fd;
+            color: #0f172a;
+        }
+        .filter-pill.is-active {
+            background: #eff6ff;
+            border-color: #2563eb;
+            color: #1d4ed8;
+        }
+
+        /* Responsive Sticky Tables */
+        .article-table-wrapper {
+            overflow: auto;
+            max-inline-size: 100%;
+            max-block-size: min(640px, 72vh);
+            container-type: inline-size;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.875rem;
+            background: #ffffff;
+        }
+
+        .article-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            text-align: left;
+            font-size: 0.75rem;
+            --label-1: "Order No";
+            --label-2: "Barcode";
+            --label-3: "Customer";
+            --label-4: "India Post Status";
+            --label-5: "Avira Status";
+            --label-6: "Booked / Delivered";
+            --label-7: "Destination & Event";
+            --label-8: "Bot Rule";
+            --label-9: "Action";
+        }
+
+        .cons-table {
+            --label-1: "Consignment";
+            --label-2: "Dispatch Title & Date";
+            --label-3: "Total Parcels";
+            --label-4: "Delivered";
+            --label-5: "Out For Delivery";
+            --label-6: "In Transit / Disp.";
+            --label-7: "Returned / Pending";
+            --label-8: "Delivery %";
+            --label-9: "Action";
+        }
+
+        .latest-delivered-table {
+            --label-1: "Order No";
+            --label-2: "Consignment";
+            --label-3: "Barcode";
+            --label-4: "Customer";
+            --label-5: "Delivery Date";
+            --label-6: "Booked Date";
+            --label-7: "Destination & Event";
+            --label-8: "Avira Status";
+            --label-9: "Action";
+        }
+
+        .article-table thead {
+            position: sticky;
+            inset-block-start: 0;
+            z-index: 2;
+        }
+
+        .article-table thead th {
+            background: #f8fafc;
+            border-bottom: 1px solid #cbd5e1;
+            padding: 0.65rem 0.75rem;
+            font-size: 0.65rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #475569;
+            white-space: nowrap;
+        }
+
+        .article-table tbody th,
+        .article-table tbody td {
+            padding: 0.65rem 0.75rem;
+            border-bottom: 1px solid #f1f5f9;
+            vertical-align: middle;
+        }
+
+        .article-table tbody th {
+            position: sticky;
+            inset-inline-start: 0;
+            z-index: 1;
+            background: #ffffff;
+            font-weight: 800;
+            white-space: nowrap;
+        }
+
+        .article-table tbody tr:hover td,
+        .article-table tbody tr:hover th {
+            background: #f8fafc;
+        }
+
+        @container (width < 680px) {
+            .article-table,
+            .article-table thead,
+            .article-table tbody,
+            .article-table tr,
+            .article-table th,
+            .article-table td {
+                display: block;
+            }
+            .article-table thead {
+                display: none;
+            }
+            .article-table tbody tr {
+                margin: 0.75rem;
+                border: 1px solid #cbd5e1;
+                border-radius: 0.75rem;
+                overflow: hidden;
+                background: #ffffff;
+            }
+            .article-table tbody th {
+                position: sticky;
+                inset-block-start: 0;
+                z-index: 2;
+                background: #f1f5f9;
+                border-bottom: 1px solid #e2e8f0;
+            }
+            .article-table tbody td {
+                display: flex;
+                justify-content: space-between;
+                align-items: flex-start;
+                gap: 0.75rem;
+                text-align: right;
+            }
+            .article-table tbody td:nth-child(2)::before { content: var(--label-2) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(3)::before { content: var(--label-3) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(4)::before { content: var(--label-4) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(5)::before { content: var(--label-5) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(6)::before { content: var(--label-6) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(7)::before { content: var(--label-7) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(8)::before { content: var(--label-8) ": "; font-weight: 700; color: #64748b; text-align: left; }
+            .article-table tbody td:nth-child(9)::before { content: var(--label-9) ": "; font-weight: 700; color: #64748b; text-align: left; }
+        }
+
+        dialog#articleDetailDialog {
+            margin: auto;
+            border: 1px solid #cbd5e1;
+            border-radius: 1rem;
+            padding: 0;
+            max-width: min(560px, 92vw);
+            width: 100%;
+            box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+        }
+        dialog#articleDetailDialog::backdrop {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(2px);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased min-h-screen">
+    <a href="#article-report-main" class="skip-link visually-hidden">Skip to Consignment Report</a>
+    <%- include('../partials/admin_navbar') %>
+
+    <div class="lg:pl-64 min-h-screen flex flex-col transition-all duration-300">
+        <div id="articleLiveStatus" aria-live="polite" aria-atomic="true" class="visually-hidden"></div>
+
+        <!-- Corporate Top Header -->
+        <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div class="flex items-start gap-3">
+                    <div class="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
+                        <i class="fa-solid fa-boxes-packing text-lg" aria-hidden="true"></i>
+                    </div>
+                    <div>
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Shipping &amp; Consignment Intelligence</p>
+                        <div class="flex flex-wrap items-center gap-2 mt-0.5">
+                            <h1 id="article-report-heading" tabindex="-1" class="text-xl font-black text-slate-900 tracking-tight">Article Report (Consignment-Wise)</h1>
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border <%= botOn ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800' %>">
+                                <span class="w-2 h-2 rounded-full <%= botOn ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500' %>"></span>
+                                <span><%= botOn ? ('India Post Bot ON · ' + botTimes) : 'India Post Bot Paused' %></span>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button"
+                            onclick="triggerArticleSync(false)"
+                            class="ctrl-btn bg-slate-900 hover:bg-slate-800 text-white shadow-2xs">
+                        <i class="fa-solid fa-arrows-rotate text-emerald-300" aria-hidden="true"></i>
+                        <span>Sync Active (Skip Delivered)</span>
+                    </button>
+                    <button type="button"
+                            onclick="triggerArticleSync(true)"
+                            class="ctrl-btn bg-rose-600 hover:bg-rose-700 text-white shadow-2xs">
+                        <i class="fa-solid fa-bolt text-amber-200" aria-hidden="true"></i>
+                        <span>Track All Parcels</span>
+                    </button>
+                    <a id="btnExportCsv"
+                       href="/admin/api/article-report/export-csv"
+                       class="ctrl-btn bg-white hover:bg-slate-50 border border-slate-300 text-slate-800">
+                        <i class="fa-solid fa-file-csv text-emerald-600" aria-hidden="true"></i>
+                        <span>Export CSV</span>
+                    </a>
+                    <a href="/admin/bots/indiapost"
+                       class="ctrl-btn bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800">
+                        <i class="fa-solid fa-robot" aria-hidden="true"></i>
+                        <span>India Post Bot</span>
+                    </a>
+                </div>
+            </div>
+        </header>
+
+        <main id="article-report-main" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+            <% if (typeof loadError !== 'undefined' && loadError) { %>
+                <div role="alert" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                    Error loading Article Report: <%= loadError %>
+                </div>
+            <% } %>
+
+            <!-- Sticky Sync Progress Banner -->
+            <div id="syncProgressBanner" class="hidden sticky top-20 z-20 corp-card p-4 border-blue-200 bg-blue-50/95 backdrop-blur-xs space-y-2 shadow-md">
+                <div class="flex items-center justify-between gap-2 text-xs font-bold text-blue-900">
+                    <span id="syncProgressMsg" class="flex items-center gap-2 min-w-0">
+                        <i class="fa-solid fa-spinner fa-spin text-blue-600 flex-shrink-0" aria-hidden="true"></i>
+                        <span class="truncate">Syncing consignments from India Post Portal...</span>
+                    </span>
+                    <div class="flex items-center gap-2.5 flex-shrink-0">
+                        <span id="syncProgressPct" class="font-mono tabular-nums">0%</span>
+                        <button type="button"
+                                onclick="hideProgressBanner()"
+                                class="w-6 h-6 rounded-md bg-white/80 hover:bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center cursor-pointer border border-slate-200"
+                                aria-label="Dismiss status banner">
+                            <i class="fa-solid fa-xmark text-[11px]" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+                <progress id="syncProgressBar" value="0" max="100" class="w-full h-2 rounded-full overflow-hidden"></progress>
+            </div>
+
+            <!-- 1. KPI Summary Strip -->
+            <section aria-label="Consignment Summary KPIs" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <article class="corp-card p-4">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Consignment Batches</span>
+                    <p id="kpiTotalConsignments" class="text-2xl font-black text-slate-900 font-mono mt-1 tabular-nums"><%= k.totalConsignments || 0 %></p>
+                    <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums"><span id="kpiUniqueBarcodes"><%= k.uniqueBarcodes || 0 %></span> unique barcodes</p>
+                </article>
+                <article class="corp-card p-4 border-emerald-200 bg-emerald-50/40">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">Delivered</span>
+                    <p id="kpiDelivered" class="text-2xl font-black text-emerald-800 font-mono mt-1 tabular-nums"><%= k.deliveredCount || 0 %></p>
+                    <p class="text-[11px] text-emerald-700 font-semibold mt-0.5 tabular-nums"><span id="kpiBotSkipped"><%= k.botSkippedBarcodes || 0 %></span> skipped by bot</p>
+                </article>
+                <article class="corp-card p-4 border-blue-200 bg-blue-50/40">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">Active Tracking</span>
+                    <p id="kpiActiveBarcodes" class="text-2xl font-black text-blue-800 font-mono mt-1 tabular-nums"><%= k.botActiveTrackBarcodes || 0 %></p>
+                    <p class="text-[11px] text-blue-700 font-semibold mt-0.5">Tracked 2x daily</p>
+                </article>
+                <article class="corp-card p-4">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 block">Out For Delivery</span>
+                    <p id="kpiOfd" class="text-2xl font-black text-indigo-700 font-mono mt-1 tabular-nums"><%= k.outForDeliveryCount || 0 %></p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Delivery today</p>
+                </article>
+                <article class="corp-card p-4">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">In Transit / Disp.</span>
+                    <p id="kpiTransit" class="text-2xl font-black text-slate-900 font-mono mt-1 tabular-nums"><%= (k.inTransitCount || 0) + (k.dispatchedCount || 0) %></p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Moving in network</p>
+                </article>
+                <article class="corp-card p-4">
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-rose-600 block">Returned / Pending</span>
+                    <p id="kpiReturnedPending" class="text-2xl font-black text-rose-700 font-mono mt-1 tabular-nums"><%= (k.returnedCount || 0) + (k.pendingCount || 0) %></p>
+                    <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums"><%= k.returnedCount || 0 %> RTO · <%= k.pendingCount || 0 %> Awaiting</p>
+                </article>
+            </section>
+
+            <!-- 2. Consignment-Wise Master Summary View (Primary View) -->
+            <section id="consignmentListSection" class="corp-card p-5 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                        <h2 class="text-sm font-black text-slate-900 flex items-center gap-2">
+                            <i class="fa-solid fa-layer-group text-blue-600" aria-hidden="true"></i>
+                            <span>Consignment-Wise Delivery &amp; Article Breakdown</span>
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-0.5">Select any batch to inspect or live-track its parcels without loading all historical records at once.</p>
+                    </div>
+                    <div class="w-full sm:w-72">
+                        <label for="consSearchInput" class="block text-xs font-bold text-slate-700 mb-1">Search Consignment No or Date</label>
+                        <div class="relative">
+                            <input id="consSearchInput"
+                                   type="search"
+                                   autocomplete="off"
+                                   placeholder="CN-151226 / 16-12-26..."
+                                   class="w-full pl-9 pr-3 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[42px]">
+                            <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <div tabindex="0" role="region" aria-labelledby="consTableCaption" class="article-table-wrapper">
+                    <table class="article-table cons-table">
+                        <caption id="consTableCaption" class="visually-hidden">Consignment-Wise India Post Delivery Summary</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Consignment</th>
+                                <th scope="col">Dispatch Title &amp; Date</th>
+                                <th scope="col">Total Parcels</th>
+                                <th scope="col">Delivered</th>
+                                <th scope="col">Out For Delivery</th>
+                                <th scope="col">In Transit / Disp.</th>
+                                <th scope="col">Returned / Pending</th>
+                                <th scope="col">Delivery %</th>
+                                <th scope="col">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="consignmentTableBody">
+                            <% if (consList.length === 0) { %>
+                                <tr>
+                                    <td colspan="9" class="py-10 text-center text-slate-400 font-semibold">No consignments found.</td>
+                                </tr>
+                            <% } else { %>
+                                <% consList.forEach((cn) => { %>
+                                    <tr>
+                                        <th scope="row" class="font-mono text-slate-900">
+                                            <div class="text-blue-700 font-extrabold"><%= cn.consignment_no %></div>
+                                            <div class="text-[10px] font-medium text-slate-400"><%= cn.consignment_id ? ('ID #' + cn.consignment_id) : 'Direct' %></div>
+                                        </th>
+                                        <td>
+                                            <div class="font-bold text-slate-900"><%= cn.title %></div>
+                                            <div class="text-[10px] text-slate-500 font-mono"><%= cn.dispatch_date || '—' %></div>
+                                        </td>
+                                        <td class="font-mono font-black text-slate-900 tabular-nums">
+                                            <div><%= cn.totalParcels %></div>
+                                            <% if (cn.linkedWithCount > 0) { %>
+                                                <div class="text-[10px] font-semibold text-slate-400"><%= cn.totalOrders %> orders (<%= cn.linkedWithCount %> WITH)</div>
+                                            <% } %>
+                                        </td>
+                                        <td class="font-mono font-bold text-emerald-700 tabular-nums"><%= cn.deliveredCount %></td>
+                                        <td class="font-mono font-bold text-indigo-700 tabular-nums"><%= cn.outForDeliveryCount %></td>
+                                        <td class="font-mono font-bold text-slate-800 tabular-nums"><%= cn.inTransitCount + cn.dispatchedCount %></td>
+                                        <td class="font-mono text-rose-700 font-bold tabular-nums"><%= cn.returnedCount + cn.pendingCount %></td>
+                                        <td>
+                                            <div class="flex items-center gap-2 min-w-[110px]">
+                                                <div class="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                                    <div class="h-full <%= cn.deliveryPct >= 90 ? 'bg-emerald-500' : (cn.deliveryPct >= 50 ? 'bg-blue-500' : 'bg-amber-500') %>"
+                                                         style="width: <%= cn.deliveryPct %>%"></div>
+                                                </div>
+                                                <span class="font-mono font-bold text-[11px] tabular-nums"><%= cn.deliveryPct %>%</span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div class="flex items-center gap-1.5">
+                                                <button type="button"
+                                                        data-consignment-key="<%= cn.consignment_key %>"
+                                                        onclick="openConsignmentDrilldown(this.dataset.consignmentKey)"
+                                                        class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer">
+                                                    View Parcels
+                                                </button>
+                                                <a href="/admin/api/article-report/export-csv?consignment=<%= encodeURIComponent(cn.consignment_key) %>"
+                                                   class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-bold"
+                                                   aria-label="Export CSV for <%= cn.consignment_no %>">
+                                                    CSV
+                                                </a>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <% }); %>
+                            <% } %>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 3. Latest Delivered Parcels (Sorted by Latest Delivery Date) -->
+            <section id="latestDeliveredSection" class="corp-card p-5 space-y-4">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h2 id="latestDeliveredHeading" class="text-sm font-black text-slate-900 flex items-center gap-2">
+                                <i class="fa-solid fa-circle-check text-emerald-600" aria-hidden="true"></i>
+                                <span>Latest Delivered Parcels</span>
+                            </h2>
+                            <span id="latestDeliveredBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                                Showing <%= latestList.length %> of <%= totalDelivered %>
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5">Most recently delivered parcels across all consignments (sorted by India Post delivery date &amp; sync time).</p>
+                    </div>
+                    <a id="latestDeliveredCsvBtn"
+                       href="/admin/api/article-report/export-csv?latestDelivered=1"
+                       class="ctrl-btn bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 self-start lg:self-auto">
+                        <i class="fa-solid fa-file-csv text-emerald-600" aria-hidden="true"></i>
+                        <span>Export Delivered CSV</span>
+                    </a>
+                </div>
+
+                <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-3">
+                    <div id="latestDatePills" class="flex flex-wrap gap-1.5" role="group" aria-label="Filter Latest Delivered by Delivery Date">
+                        <button type="button" data-latest-date="" onclick="setLatestDateFilter('')" class="filter-pill is-active">All Recent Dates</button>
+                        <% recentDates.forEach((dt) => { %>
+                            <button type="button"
+                                    data-latest-date="<%= dt %>"
+                                    onclick="setLatestDateFilter(this.dataset.latestDate)"
+                                    class="filter-pill font-mono">
+                                <%= dt %>
+                            </button>
+                        <% }); %>
+                    </div>
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+                        <div class="w-full sm:w-64">
+                            <label for="latestDeliveredSearchInput" class="block text-xs font-bold text-slate-700 mb-1">Search Delivered Parcel</label>
+                            <div class="relative">
+                                <input id="latestDeliveredSearchInput"
+                                       type="search"
+                                       autocomplete="off"
+                                       placeholder="ORD / CG2456... / Name / City"
+                                       class="w-full pl-9 pr-3 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[40px]">
+                                <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true"></i>
+                            </div>
+                        </div>
+                        <div class="w-full sm:w-32">
+                            <label for="latestDeliveredLimitSelect" class="block text-xs font-bold text-slate-700 mb-1">Show Rows</label>
+                            <select id="latestDeliveredLimitSelect"
+                                    class="w-full px-3 py-2 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[40px]">
+                                <option value="30" selected>Latest 30</option>
+                                <option value="50">Latest 50</option>
+                                <option value="100">Latest 100</option>
+                                <option value="all">All (<%= totalDelivered %>)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div tabindex="0" role="region" aria-labelledby="latestDeliveredCaption" class="article-table-wrapper">
+                    <table class="article-table latest-delivered-table">
+                        <caption id="latestDeliveredCaption" class="visually-hidden">Latest Delivered India Post Parcels</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Order No</th>
+                                <th scope="col">Consignment</th>
+                                <th scope="col">Barcode</th>
+                                <th scope="col">Customer</th>
+                                <th scope="col">Delivery Date</th>
+                                <th scope="col">Booked Date</th>
+                                <th scope="col">Destination &amp; Latest Event</th>
+                                <th scope="col">Avira Status</th>
+                                <th scope="col">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="latestDeliveredTableBody">
+                            <% if (latestList.length === 0) { %>
+                                <tr>
+                                    <td colspan="9" class="py-10 text-center text-slate-400 font-semibold">No delivered parcels found yet.</td>
+                                </tr>
+                            <% } else { %>
+                                <% latestList.forEach((item, idx) => { %>
+                                    <% const avgDeliv = item.avg_status === 'DELIVERED'; %>
+                                    <tr>
+                                        <th scope="row" class="font-mono text-slate-900">
+                                            <div><%= item.order_no %></div>
+                                            <div class="text-[10px] font-medium text-slate-400"><%= item.order_date || '—' %></div>
+                                        </th>
+                                        <td>
+                                            <button type="button"
+                                                    data-consignment-key="<%= item.consignment_key %>"
+                                                    onclick="openConsignmentDrilldown(this.dataset.consignmentKey)"
+                                                    aria-label="Open consignment <%= item.consignment_no %> for <%= item.order_no %>"
+                                                    class="px-2 py-1 min-h-[28px] rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-mono text-[11px] font-extrabold cursor-pointer">
+                                                <%= item.consignment_no %>
+                                            </button>
+                                        </td>
+                                        <td class="font-mono font-bold text-blue-700">
+                                            <div><%= item.barcode %></div>
+                                            <% if (item.with_order_no) { %>
+                                                <span class="text-[10px] text-slate-500 font-normal">WITH <%= item.with_order_no %></span>
+                                            <% } %>
+                                        </td>
+                                        <td>
+                                            <div class="font-bold text-slate-900 max-w-[165px] truncate"><%= item.name %></div>
+                                            <div class="text-[10px] text-slate-500 font-mono"><%= item.mobile || item.member_id %></div>
+                                        </td>
+                                        <td class="font-mono">
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                                                <%= item.delivery_date || 'Delivered' %>
+                                            </span>
+                                        </td>
+                                        <td class="font-mono text-[11px] text-slate-600 tabular-nums">
+                                            <%= item.booked_date || '—' %>
+                                        </td>
+                                        <td class="max-w-[220px]">
+                                            <div class="font-bold text-slate-800 truncate"><%= item.destination || '—' %></div>
+                                            <div class="text-[10px] text-slate-500 truncate"><%= item.latest_event || 'Item Delivered' %></div>
+                                        </td>
+                                        <td>
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold border <%= avgDeliv ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200' %>">
+                                                <%= item.avg_status %>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div class="flex items-center gap-1.5">
+                                                <button type="button"
+                                                        data-barcode="<%= item.barcode %>"
+                                                        onclick="retrackSingleArticle(this.dataset.barcode, this)"
+                                                        aria-label="Live track <%= item.barcode %> for <%= item.order_no %>"
+                                                        class="px-2.5 py-1 min-h-[28px] rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-800 text-[11px] font-bold cursor-pointer">
+                                                    Track
+                                                </button>
+                                                <button type="button"
+                                                        data-idx="<%= idx %>"
+                                                        onclick="openArticleDetail(this.dataset.idx, 'latest')"
+                                                        class="px-2 py-1 min-h-[28px] min-w-[28px] rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                                                        aria-label="Inspect delivered details for <%= item.order_no %>">
+                                                    <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <% }); %>
+                            <% } %>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 4. On-Demand Consignment Parcel Drill-Down (Loads ONLY selected batch parcels via API) -->
+            <section id="consignmentDetailSection" class="hidden corp-card p-5 space-y-4">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div class="flex items-center gap-3">
+                        <button type="button"
+                                onclick="closeConsignmentDrilldown()"
+                                class="ctrl-btn bg-slate-100 hover:bg-slate-200 text-slate-800 px-3">
+                            <i class="fa-solid fa-arrow-left text-xs" aria-hidden="true"></i>
+                            <span>Back to Consignments</span>
+                        </button>
+                        <div>
+                            <h2 id="drilldownHeading" class="text-base font-black text-slate-900">Consignment Parcels</h2>
+                            <p id="drilldownSubtext" class="text-xs text-slate-500">Loading batch parcels...</p>
+                        </div>
+                    </div>
+                    <a id="drilldownCsvBtn"
+                       href="/admin/api/article-report/export-csv"
+                       class="ctrl-btn bg-white hover:bg-slate-50 border border-slate-300 text-slate-800">
+                        <i class="fa-solid fa-file-csv text-emerald-600" aria-hidden="true"></i>
+                        <span>Export Batch CSV</span>
+                    </a>
+                </div>
+
+                <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                    <div class="flex flex-wrap gap-1.5" role="group" aria-label="Parcel Status Filter">
+                        <button type="button" data-status-filter="all" onclick="setDrillStatusFilter('all')" class="filter-pill is-active">All</button>
+                        <button type="button" data-status-filter="active_track" onclick="setDrillStatusFilter('active_track')" class="filter-pill">Active Track Only</button>
+                        <button type="button" data-status-filter="delivered" onclick="setDrillStatusFilter('delivered')" class="filter-pill">Delivered · Skipped</button>
+                        <button type="button" data-status-filter="out_for_delivery" onclick="setDrillStatusFilter('out_for_delivery')" class="filter-pill">Out for Delivery</button>
+                        <button type="button" data-status-filter="in_transit" onclick="setDrillStatusFilter('in_transit')" class="filter-pill">In Transit</button>
+                        <button type="button" data-status-filter="dispatched" onclick="setDrillStatusFilter('dispatched')" class="filter-pill">Dispatched</button>
+                        <button type="button" data-status-filter="pending" onclick="setDrillStatusFilter('pending')" class="filter-pill">Pending</button>
+                    </div>
+                    <div class="w-full lg:w-72">
+                        <label for="drillSearchInput" class="block text-xs font-bold text-slate-700 mb-1">Filter Inside Batch</label>
+                        <input id="drillSearchInput"
+                               type="search"
+                               autocomplete="off"
+                               placeholder="ORD-001802 / CG2456... / Name"
+                               class="w-full px-3 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[40px]">
+                    </div>
+                </div>
+
+                <div tabindex="0" role="region" aria-labelledby="articleTableCaption" class="article-table-wrapper">
+                    <table class="article-table">
+                        <caption id="articleTableCaption" class="visually-hidden">Selected Consignment Parcel Tracking Details</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Order No</th>
+                                <th scope="col">Barcode</th>
+                                <th scope="col">Customer</th>
+                                <th scope="col">India Post Status</th>
+                                <th scope="col">Avira Status</th>
+                                <th scope="col">Booked / Delivery</th>
+                                <th scope="col">Destination &amp; Latest Event</th>
+                                <th scope="col">Bot Rule</th>
+                                <th scope="col">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="articleTableBody">
+                            <tr>
+                                <td colspan="9" class="py-10 text-center text-slate-400 font-semibold">Select a consignment to view parcels.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+
+        <dialog id="articleDetailDialog" aria-labelledby="detailDialogTitle">
+            <div class="bg-white p-5 space-y-4">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+                    <h2 id="detailDialogTitle" class="text-sm font-black text-slate-900">Article Tracking Details</h2>
+                    <button type="button"
+                            onclick="document.getElementById('articleDetailDialog').close()"
+                            class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                            aria-label="Close Details Dialog">
+                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <dl id="detailDialogBody" class="grid grid-cols-2 gap-3 text-xs"></dl>
+            </div>
+        </dialog>
+    </div>
+
+    <script>
+        (function initConsignmentReport() {
+            let currentConsignments = <%- JSON.stringify(consList) %>;
+            let currentLatestDelivered = <%- JSON.stringify(latestList) %>;
+            let activeLatestDate = '';
+            let activeConsKey = <%- JSON.stringify(initCons) %>;
+            let currentArticles = [];
+            let currentDrillStatus = 'all';
+            let activeSse = null;
+
+            const istFmt = new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+            });
+
+            function escapeHtml(str) {
+                return String(str || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            function announce(text) {
+                const el = document.getElementById('articleLiveStatus');
+                if (el) el.textContent = text;
+            }
+
+            function getStatusBadgeClass(key) {
+                if (key === 'delivered') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+                if (key === 'out_for_delivery') return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+                if (key === 'returned') return 'bg-rose-50 text-rose-800 border-rose-200';
+                if (key === 'pending') return 'bg-amber-50 text-amber-800 border-amber-200';
+                return 'bg-blue-50 text-blue-800 border-blue-200';
+            }
+
+            function renderConsignmentRows(rows) {
+                const tbody = document.getElementById('consignmentTableBody');
+                if (!tbody) return;
+                if (!rows || rows.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-400 font-semibold">No consignments matched your search.</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = rows.map((cn) => {
+                    const barCls = cn.deliveryPct >= 90 ? 'bg-emerald-500' : (cn.deliveryPct >= 50 ? 'bg-blue-500' : 'bg-amber-500');
+                    return `
+                        <tr>
+                            <th scope="row" class="font-mono text-slate-900">
+                                <div class="text-blue-700 font-extrabold">${escapeHtml(cn.consignment_no)}</div>
+                                <div class="text-[10px] font-medium text-slate-400">${cn.consignment_id ? ('ID #' + cn.consignment_id) : 'Direct'}</div>
+                            </th>
+                            <td>
+                                <div class="font-bold text-slate-900">${escapeHtml(cn.title)}</div>
+                                <div class="text-[10px] text-slate-500 font-mono">${escapeHtml(cn.dispatch_date || '—')}</div>
+                            </td>
+                            <td class="font-mono font-black text-slate-900 tabular-nums">
+                                <div>${cn.totalParcels}</div>
+                                ${cn.linkedWithCount > 0 ? `<div class="text-[10px] font-semibold text-slate-400">${cn.totalOrders} orders (${cn.linkedWithCount} WITH)</div>` : ''}
+                            </td>
+                            <td class="font-mono font-bold text-emerald-700 tabular-nums">${cn.deliveredCount}</td>
+                            <td class="font-mono font-bold text-indigo-700 tabular-nums">${cn.outForDeliveryCount}</td>
+                            <td class="font-mono font-bold text-slate-800 tabular-nums">${cn.inTransitCount + cn.dispatchedCount}</td>
+                            <td class="font-mono text-rose-700 font-bold tabular-nums">${cn.returnedCount + cn.pendingCount}</td>
+                            <td>
+                                <div class="flex items-center gap-2 min-w-[110px]">
+                                    <div class="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                        <div class="h-full ${barCls}" style="width: ${cn.deliveryPct}%"></div>
+                                    </div>
+                                    <span class="font-mono font-bold text-[11px] tabular-nums">${cn.deliveryPct}%</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button"
+                                            data-consignment-key="${escapeHtml(cn.consignment_key)}"
+                                            onclick="openConsignmentDrilldown(this.dataset.consignmentKey)"
+                                            class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer">
+                                        View Parcels
+                                    </button>
+                                    <a href="/admin/api/article-report/export-csv?consignment=${encodeURIComponent(cn.consignment_key)}"
+                                       class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-bold"
+                                       aria-label="Export CSV for ${escapeHtml(cn.consignment_no)}">
+                                        CSV
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            function renderLatestDatePills(dates) {
+                const wrap = document.getElementById('latestDatePills');
+                if (!wrap || !Array.isArray(dates)) return;
+                const buttons = [
+                    `<button type="button" data-latest-date="" onclick="setLatestDateFilter('')" class="filter-pill ${activeLatestDate === '' ? 'is-active' : ''}">All Recent Dates</button>`
+                ];
+                for (const dt of dates) {
+                    const active = activeLatestDate === dt;
+                    buttons.push(`<button type="button" data-latest-date="${escapeHtml(dt)}" onclick="setLatestDateFilter(this.dataset.latestDate)" class="filter-pill font-mono ${active ? 'is-active' : ''}">${escapeHtml(dt)}</button>`);
+                }
+                wrap.innerHTML = buttons.join('');
+            }
+
+            function renderLatestDeliveredRows(rows, totalDeliveredCount) {
+                const tbody = document.getElementById('latestDeliveredTableBody');
+                const badge = document.getElementById('latestDeliveredBadge');
+                if (badge) {
+                    badge.textContent = `Showing ${(rows || []).length} of ${Number(totalDeliveredCount ?? (rows || []).length)}`;
+                }
+                if (!tbody) return;
+                if (!rows || rows.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-400 font-semibold">No delivered parcels matched your filter.</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = rows.map((item, idx) => {
+                    const avgDeliv = item.avg_status === 'DELIVERED';
+                    return `
+                        <tr>
+                            <th scope="row" class="font-mono text-slate-900">
+                                <div>${escapeHtml(item.order_no)}</div>
+                                <div class="text-[10px] font-medium text-slate-400">${escapeHtml(item.order_date || '—')}</div>
+                            </th>
+                            <td>
+                                <button type="button"
+                                        data-consignment-key="${escapeHtml(item.consignment_key)}"
+                                        onclick="openConsignmentDrilldown(this.dataset.consignmentKey)"
+                                        aria-label="Open consignment ${escapeHtml(item.consignment_no)} for ${escapeHtml(item.order_no)}"
+                                        class="px-2 py-1 min-h-[28px] rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-mono text-[11px] font-extrabold cursor-pointer">
+                                    ${escapeHtml(item.consignment_no)}
+                                </button>
+                            </td>
+                            <td class="font-mono font-bold text-blue-700">
+                                <div>${escapeHtml(item.barcode)}</div>
+                                ${item.with_order_no ? `<span class="text-[10px] text-slate-500 font-normal">WITH ${escapeHtml(item.with_order_no)}</span>` : ''}
+                            </td>
+                            <td>
+                                <div class="font-bold text-slate-900 max-w-[165px] truncate">${escapeHtml(item.name)}</div>
+                                <div class="text-[10px] text-slate-500 font-mono">${escapeHtml(item.mobile || item.member_id)}</div>
+                            </td>
+                            <td class="font-mono">
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                                    ${escapeHtml(item.delivery_date || 'Delivered')}
+                                </span>
+                            </td>
+                            <td class="font-mono text-[11px] text-slate-600 tabular-nums">
+                                ${escapeHtml(item.booked_date || '—')}
+                            </td>
+                            <td class="max-w-[220px]">
+                                <div class="font-bold text-slate-800 truncate">${escapeHtml(item.destination || '—')}</div>
+                                <div class="text-[10px] text-slate-500 truncate">${escapeHtml(item.latest_event || 'Item Delivered')}</div>
+                            </td>
+                            <td>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold border ${avgDeliv ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}">
+                                    ${escapeHtml(item.avg_status)}
+                                </span>
+                            </td>
+                            <td>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button"
+                                            data-barcode="${escapeHtml(item.barcode)}"
+                                            onclick="retrackSingleArticle(this.dataset.barcode, this)"
+                                            aria-label="Live track ${escapeHtml(item.barcode)} for ${escapeHtml(item.order_no)}"
+                                            class="px-2.5 py-1 min-h-[28px] rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-800 text-[11px] font-bold cursor-pointer">
+                                        Track
+                                    </button>
+                                    <button type="button"
+                                            data-idx="${idx}"
+                                            onclick="openArticleDetail(this.dataset.idx, 'latest')"
+                                            class="px-2 py-1 min-h-[28px] min-w-[28px] rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                                            aria-label="Inspect delivered details for ${escapeHtml(item.order_no)}">
+                                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            async function loadLatestDelivered(forceRefresh = false) {
+                const limit = document.getElementById('latestDeliveredLimitSelect')?.value || '30';
+                const search = document.getElementById('latestDeliveredSearchInput')?.value || '';
+                const qs = new URLSearchParams({
+                    limit,
+                    search,
+                    date: activeLatestDate,
+                    ...(forceRefresh ? { refresh: '1' } : {})
+                });
+                const csvBtn = document.getElementById('latestDeliveredCsvBtn');
+                if (csvBtn) {
+                    csvBtn.href = `/admin/api/article-report/export-csv?latestDelivered=1&search=${encodeURIComponent(search)}&date=${encodeURIComponent(activeLatestDate)}`;
+                }
+                const res = await fetch(`/admin/api/article-report/latest-delivered?${qs.toString()}`);
+                const data = await res.json();
+                if (!data.success) return;
+                currentLatestDelivered = data.latestDelivered || [];
+                if (data.recentDeliveryDates) renderLatestDatePills(data.recentDeliveryDates);
+                if (data.kpis) updateKpis(data.kpis);
+                renderLatestDeliveredRows(currentLatestDelivered, data.matchedCount ?? data.totalDeliveredCount);
+                announce(`Loaded ${currentLatestDelivered.length} latest delivered parcels.`);
+            }
+
+            window.setLatestDateFilter = function(dt) {
+                activeLatestDate = dt || '';
+                document.querySelectorAll('[data-latest-date]').forEach((b) => {
+                    b.classList.toggle('is-active', (b.getAttribute('data-latest-date') || '') === activeLatestDate);
+                });
+                loadLatestDelivered(false);
+            };
+
+            let latestSearchTimer = null;
+            document.getElementById('latestDeliveredSearchInput')?.addEventListener('input', function() {
+                clearTimeout(latestSearchTimer);
+                latestSearchTimer = setTimeout(() => loadLatestDelivered(false), 180);
+            });
+            document.getElementById('latestDeliveredLimitSelect')?.addEventListener('change', function() {
+                loadLatestDelivered(false);
+            });
+
+            function renderDrilldownRows(rows) {
+                const tbody = document.getElementById('articleTableBody');
+                if (!rows || rows.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-400 font-semibold">No parcels matched inside this consignment.</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = rows.map((item, idx) => {
+                    const stCls = getStatusBadgeClass(item.status_key);
+                    const botRule = item.skipped_by_bot
+                        ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><i class="fa-solid fa-check" aria-hidden="true"></i><span>Delivered · Skip</span></span>'
+                        : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>Auto Track</span></span>';
+                    return `
+                        <tr>
+                            <th scope="row" class="font-mono text-slate-900">
+                                <div>${escapeHtml(item.order_no)}</div>
+                                <div class="text-[10px] font-medium text-slate-400">${escapeHtml(item.order_date)}</div>
+                            </th>
+                            <td class="font-mono font-bold text-blue-700">
+                                <div>${escapeHtml(item.barcode)}</div>
+                                ${item.with_order_no ? `<span class="text-[10px] text-slate-500 font-normal">WITH ${escapeHtml(item.with_order_no)}</span>` : ''}
+                            </td>
+                            <td>
+                                <div class="font-bold text-slate-900 max-w-[170px] truncate">${escapeHtml(item.name)}</div>
+                                <div class="text-[10px] text-slate-500 font-mono">${escapeHtml(item.mobile || item.member_id)}</div>
+                            </td>
+                            <td>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${stCls}">
+                                    ${escapeHtml(item.status_label)}
+                                </span>
+                            </td>
+                            <td>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                    ${escapeHtml(item.avg_status)}
+                                </span>
+                            </td>
+                            <td class="font-mono text-[11px] tabular-nums">
+                                <div><span class="text-slate-400">B:</span> ${escapeHtml(item.booked_date || '—')}</div>
+                                <div class="font-bold text-emerald-700"><span class="text-slate-400 font-normal">D:</span> ${escapeHtml(item.delivery_date || '—')}</div>
+                            </td>
+                            <td class="max-w-[230px]">
+                                <div class="font-bold text-slate-800 truncate">${escapeHtml(item.destination || '—')}</div>
+                                <div class="text-[10px] text-slate-500 truncate">${escapeHtml(item.latest_event || 'No portal scan yet')}</div>
+                            </td>
+                            <td>${botRule}</td>
+                            <td>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button"
+                                            data-barcode="${escapeHtml(item.barcode)}"
+                                            onclick="retrackSingleArticle(this.dataset.barcode, this)"
+                                            class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-800 text-[11px] font-bold cursor-pointer">
+                                        Track
+                                    </button>
+                                    <button type="button"
+                                            data-idx="${idx}"
+                                            onclick="openArticleDetail(this.dataset.idx)"
+                                            class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                                            aria-label="Inspect details for ${escapeHtml(item.order_no)}">
+                                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            function updateKpis(k) {
+                if (!k) return;
+                document.getElementById('kpiTotalConsignments').textContent = k.totalConsignments ?? 0;
+                document.getElementById('kpiUniqueBarcodes').textContent = k.uniqueBarcodes ?? 0;
+                document.getElementById('kpiDelivered').textContent = k.deliveredCount ?? 0;
+                document.getElementById('kpiBotSkipped').textContent = k.botSkippedBarcodes ?? 0;
+                document.getElementById('kpiActiveBarcodes').textContent = k.botActiveTrackBarcodes ?? 0;
+                document.getElementById('kpiOfd').textContent = k.outForDeliveryCount ?? 0;
+                document.getElementById('kpiTransit').textContent = (k.inTransitCount || 0) + (k.dispatchedCount || 0);
+                document.getElementById('kpiReturnedPending').textContent = (k.returnedCount || 0) + (k.pendingCount || 0);
+            }
+
+            document.getElementById('consSearchInput')?.addEventListener('input', function() {
+                const q = this.value.trim().toLowerCase();
+                const filtered = q
+                    ? currentConsignments.filter((cn) => `${cn.consignment_no} ${cn.title} ${cn.dispatch_date}`.toLowerCase().includes(q))
+                    : currentConsignments;
+                renderConsignmentRows(filtered);
+            });
+
+            async function refreshSummaryOnly(forceRefresh = false) {
+                const latestLimit = document.getElementById('latestDeliveredLimitSelect')?.value || '30';
+                const url = `/admin/api/article-report?summaryOnly=1&latestLimit=${encodeURIComponent(latestLimit === 'all' ? '500' : latestLimit)}${forceRefresh ? '&refresh=1' : ''}`;
+                const res = await fetch(url);
+                const data = await res.json();
+                if (!data.success) return;
+                currentConsignments = data.consignments || [];
+                updateKpis(data.kpis);
+                const q = (document.getElementById('consSearchInput')?.value || '').trim().toLowerCase();
+                const filtered = q
+                    ? currentConsignments.filter((cn) => `${cn.consignment_no} ${cn.title} ${cn.dispatch_date}`.toLowerCase().includes(q))
+                    : currentConsignments;
+                renderConsignmentRows(filtered);
+                if (data.recentDeliveryDates) renderLatestDatePills(data.recentDeliveryDates);
+                const hasLatestFilter = Boolean((document.getElementById('latestDeliveredSearchInput')?.value || '').trim() || activeLatestDate);
+                if (hasLatestFilter) {
+                    await loadLatestDelivered(false);
+                } else if (data.latestDelivered) {
+                    currentLatestDelivered = data.latestDelivered;
+                    renderLatestDeliveredRows(currentLatestDelivered, data.totalDeliveredCount);
+                }
+            }
+
+            async function loadConsignmentParcels(consKey, forceRefresh = false) {
+                activeConsKey = consKey;
+                const listSec = document.getElementById('consignmentListSection');
+                const latestSec = document.getElementById('latestDeliveredSection');
+                const detSec = document.getElementById('consignmentDetailSection');
+                listSec.classList.add('hidden');
+                latestSec?.classList.add('hidden');
+                detSec.classList.remove('hidden');
+
+                const cnMeta = currentConsignments.find((c) => c.consignment_key === consKey);
+                document.getElementById('drilldownHeading').textContent = cnMeta
+                    ? `${cnMeta.consignment_no} · ${cnMeta.title}`
+                    : `Consignment #${consKey}`;
+                document.getElementById('drilldownSubtext').textContent = cnMeta
+                    ? `${cnMeta.dispatch_date || ''} · ${cnMeta.totalParcels} unique parcel(s)${cnMeta.linkedWithCount > 0 ? ` (${cnMeta.totalOrders} orders incl. ${cnMeta.linkedWithCount} WITH)` : ''}`
+                    : 'Loading parcels...';
+                document.getElementById('drilldownCsvBtn').href = `/admin/api/article-report/export-csv?consignment=${encodeURIComponent(consKey)}`;
+                document.getElementById('articleTableBody').innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-500 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Loading batch parcels...</td></tr>';
+
+                const qs = new URLSearchParams({
+                    consignment: consKey,
+                    status: currentDrillStatus,
+                    search: document.getElementById('drillSearchInput')?.value || '',
+                    ...(forceRefresh ? { refresh: '1' } : {})
+                });
+                const res = await fetch(`/admin/api/article-report?${qs.toString()}`);
+                const data = await res.json();
+                if (!data.success) return;
+                currentArticles = data.articles || [];
+                if (data.consignments) currentConsignments = data.consignments;
+                updateKpis(data.kpis);
+                renderDrilldownRows(currentArticles);
+                announce(`Loaded ${currentArticles.length} rows for consignment.`);
+            }
+
+            window.openConsignmentDrilldown = function(consKey) {
+                currentDrillStatus = 'all';
+                document.querySelectorAll('[data-status-filter]').forEach((b) => {
+                    b.classList.toggle('is-active', b.getAttribute('data-status-filter') === 'all');
+                });
+                const srch = document.getElementById('drillSearchInput');
+                if (srch) srch.value = '';
+                loadConsignmentParcels(consKey, false);
+            };
+
+            window.closeConsignmentDrilldown = function() {
+                activeConsKey = '';
+                document.getElementById('consignmentDetailSection').classList.add('hidden');
+                document.getElementById('consignmentListSection').classList.remove('hidden');
+                document.getElementById('latestDeliveredSection')?.classList.remove('hidden');
+                renderConsignmentRows(currentConsignments);
+            };
+
+            window.setDrillStatusFilter = function(statusKey) {
+                currentDrillStatus = statusKey;
+                document.querySelectorAll('[data-status-filter]').forEach((b) => {
+                    b.classList.toggle('is-active', b.getAttribute('data-status-filter') === statusKey);
+                });
+                if (activeConsKey) loadConsignmentParcels(activeConsKey, false);
+            };
+
+            let drillSearchTimer = null;
+            document.getElementById('drillSearchInput')?.addEventListener('input', function() {
+                clearTimeout(drillSearchTimer);
+                drillSearchTimer = setTimeout(() => {
+                    if (activeConsKey) loadConsignmentParcels(activeConsKey, false);
+                }, 180);
+            });
+
+            window.hideProgressBanner = function() {
+                document.getElementById('syncProgressBanner')?.classList.add('hidden');
+            };
+
+            function renderProgressBanner({ state = 'running', percent = 0, message = '' }) {
+                const banner = document.getElementById('syncProgressBanner');
+                const msgEl = document.getElementById('syncProgressMsg');
+                const pctEl = document.getElementById('syncProgressPct');
+                const bar = document.getElementById('syncProgressBar');
+                if (!banner || !msgEl || !pctEl || !bar) return;
+
+                banner.classList.remove(
+                    'hidden',
+                    'border-blue-200', 'bg-blue-50/95',
+                    'border-emerald-200', 'bg-emerald-50/95',
+                    'border-rose-200', 'bg-rose-50/95'
+                );
+
+                let iconHtml = '<i class="fa-solid fa-spinner fa-spin text-blue-600 flex-shrink-0" aria-hidden="true"></i>';
+                let textCls = 'text-blue-900';
+                if (state === 'complete') {
+                    banner.classList.add('border-emerald-200', 'bg-emerald-50/95');
+                    iconHtml = '<i class="fa-solid fa-circle-check text-emerald-600 flex-shrink-0" aria-hidden="true"></i>';
+                    textCls = 'text-emerald-900';
+                } else if (state === 'error') {
+                    banner.classList.add('border-rose-200', 'bg-rose-50/95');
+                    iconHtml = '<i class="fa-solid fa-triangle-exclamation text-rose-600 flex-shrink-0" aria-hidden="true"></i>';
+                    textCls = 'text-rose-900';
+                } else {
+                    banner.classList.add('border-blue-200', 'bg-blue-50/95');
+                }
+
+                const pct = Math.min(100, Math.max(0, Number(percent || 0)));
+                bar.value = pct;
+                pctEl.textContent = `${pct}%`;
+                pctEl.className = `font-mono tabular-nums ${textCls}`;
+                msgEl.className = `flex items-center gap-2 min-w-0 ${textCls}`;
+                msgEl.innerHTML = `${iconHtml}<span class="break-words">${escapeHtml(message)}</span>`;
+            }
+
+            function startSseProgress({ url, initialMsg, btnEl = null, loadingHtml = '', defaultHtml = '' }) {
+                if (activeSse) {
+                    try { activeSse.close(); } catch (e) {}
+                    activeSse = null;
+                }
+                if (btnEl && loadingHtml) {
+                    btnEl.disabled = true;
+                    btnEl.innerHTML = loadingHtml;
+                }
+                renderProgressBanner({ state: 'running', percent: 5, message: initialMsg });
+
+                let finished = false;
+                const es = new EventSource(url);
+                activeSse = es;
+
+                const restoreBtn = () => {
+                    if (btnEl && defaultHtml) {
+                        btnEl.disabled = false;
+                        btnEl.innerHTML = defaultHtml;
+                    }
+                };
+
+                es.onmessage = async (ev) => {
+                    try {
+                        const payload = JSON.parse(ev.data);
+                        const step = payload.step || 'running';
+                        const isComplete = step === 'complete';
+                        const isError = step === 'error';
+                        renderProgressBanner({
+                            state: isComplete ? 'complete' : (isError ? 'error' : 'running'),
+                            percent: payload.percent || (isComplete || isError ? 100 : 25),
+                            message: payload.message || 'Processing...'
+                        });
+                        if (isComplete || isError) {
+                            finished = true;
+                            es.close();
+                            if (activeSse === es) activeSse = null;
+                            restoreBtn();
+                            announce(payload.message || 'Tracking update completed.');
+                            if (activeConsKey) {
+                                await loadConsignmentParcels(activeConsKey, true);
+                            } else {
+                                await refreshSummaryOnly(true);
+                            }
+                        }
+                    } catch (e) {}
+                };
+
+                es.onerror = () => {
+                    es.close();
+                    if (activeSse === es) activeSse = null;
+                    restoreBtn();
+                    if (!finished) {
+                        renderProgressBanner({
+                            state: 'error',
+                            percent: 100,
+                            message: 'Connection interrupted while contacting India Post Portal. Please try again.'
+                        });
+                    }
+                };
+            }
+
+            window.retrackSingleArticle = function(barcode, btnEl) {
+                if (!barcode) return;
+                startSseProgress({
+                    url: `/admin/api/indiapost-track-single-stream?tracking=${encodeURIComponent(barcode)}`,
+                    initialMsg: `Connecting to India Post Portal for ${barcode}...`,
+                    btnEl,
+                    loadingHtml: '<i class="fa-solid fa-spinner fa-spin mr-1" aria-hidden="true"></i><span>Tracking...</span>',
+                    defaultHtml: 'Track'
+                });
+            };
+
+            window.triggerArticleSync = function(forceAll) {
+                startSseProgress({
+                    url: `/admin/api/indiapost-live-stream${forceAll ? '?forceAll=true' : ''}`,
+                    initialMsg: forceAll ? 'Tracking ALL parcels from India Post Portal...' : 'Tracking active parcels (skipping Delivered)...'
+                });
+            };
+
+            window.openArticleDetail = function(idxStr, source = 'drilldown') {
+                const list = source === 'latest' ? currentLatestDelivered : currentArticles;
+                const item = list[Number(idxStr)];
+                if (!item) return;
+                document.getElementById('detailDialogTitle').textContent = `${item.order_no} · ${item.barcode}`;
+                const syncedStr = item.synced_at ? istFmt.format(new Date(item.synced_at)) : 'Never';
+                document.getElementById('detailDialogBody').innerHTML = `
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Consignment Batch</dt><dd class="font-bold text-blue-700 mt-0.5">${escapeHtml(item.consignment_no)} · ${escapeHtml(item.consignment_title)}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Customer</dt><dd class="font-bold text-slate-900 mt-0.5">${escapeHtml(item.name)}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Mobile / Pincode</dt><dd class="font-mono font-bold text-slate-900 mt-0.5">${escapeHtml(item.mobile || '—')} · ${escapeHtml(item.pincode || '—')}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">India Post Status</dt><dd class="font-bold text-blue-700 mt-0.5">${escapeHtml(item.status_label)}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Avira Status</dt><dd class="font-bold text-slate-900 mt-0.5">${escapeHtml(item.avg_status)}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Booked Date</dt><dd class="font-mono font-bold mt-0.5">${escapeHtml(item.booked_date || '—')}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Delivery Date</dt><dd class="font-mono font-bold text-emerald-700 mt-0.5">${escapeHtml(item.delivery_date || '—')}</dd></div>
+                    <div class="col-span-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Destination &amp; Latest Event</dt><dd class="font-semibold text-slate-900 mt-0.5">${escapeHtml(item.destination || '—')} — ${escapeHtml(item.latest_event || 'No scan events yet')}</dd></div>
+                    <div class="col-span-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Last Synced (IST)</dt><dd class="font-mono text-slate-700 mt-0.5">${escapeHtml(syncedStr)}</dd></div>
+                `;
+                document.getElementById('articleDetailDialog').showModal();
+            };
+
+            if (activeConsKey && activeConsKey !== 'all') {
+                openConsignmentDrilldown(activeConsKey);
+            }
+        })();
+    </script>
+</body>
+</html>
