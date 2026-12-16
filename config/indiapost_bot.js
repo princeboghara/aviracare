@@ -14,6 +14,10 @@
  */
 
 const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
+const tls = require('tls');
+const zlib = require('zlib');
 const db = require('../db');
 const pool = db.pool || db;
 const logger = require('./logger');
@@ -41,6 +45,240 @@ const DEFAULT_ACTIONS = {
     trackBulkAction: '40a117c5a941f1c0c8ed7bcb490d0d1fb95641ce13',
     trackAction: '407e9f5ecd689e17b241786d1ce11dd012a65ddd6c'
 };
+
+function decodeResponseBuffer(buf, encoding) {
+    if (!buf || buf.length === 0) return '';
+    const enc = String(encoding || '').toLowerCase().trim();
+    try {
+        if (enc === 'gzip' || enc === 'x-gzip') return zlib.gunzipSync(buf).toString('utf8');
+        if (enc === 'deflate') return zlib.inflateSync(buf).toString('utf8');
+        if (enc === 'br') return zlib.brotliDecompressSync(buf).toString('utf8');
+    } catch (_) {}
+    return buf.toString('utf8');
+}
+
+function buildCompatResponse(statusCode, statusMessage, rawHeaders, bodyBuffer) {
+    const normalized = new Map();
+    const setCookies = [];
+    for (const [k, v] of Object.entries(rawHeaders || {})) {
+        const lower = k.toLowerCase();
+        if (lower === 'set-cookie') {
+            if (Array.isArray(v)) setCookies.push(...v);
+            else if (v) setCookies.push(String(v));
+        }
+        normalized.set(lower, Array.isArray(v) ? v.join(', ') : String(v ?? ''));
+    }
+    const textStr = decodeResponseBuffer(bodyBuffer, normalized.get('content-encoding'));
+    return {
+        ok: statusCode >= 200 && statusCode < 300,
+        status: statusCode,
+        statusText: statusMessage || '',
+        headers: {
+            get(name) {
+                return normalized.get(String(name || '').toLowerCase()) ?? null;
+            },
+            getSetCookie() {
+                return [...setCookies];
+            }
+        },
+        async text() {
+            return textStr;
+        },
+        async json() {
+            return JSON.parse(textStr);
+        }
+    };
+}
+
+function prepareHttpsRequestArgs(options = {}, extraHeaders = {}) {
+    const method = String(options.method || 'GET').toUpperCase();
+    const headers = { ...(options.headers || {}), ...extraHeaders };
+    if (!headers['Accept-Encoding'] && !headers['accept-encoding']) {
+        headers['Accept-Encoding'] = 'gzip, deflate, br';
+    }
+    let bodyBuf = null;
+    if (options.body !== undefined && options.body !== null) {
+        bodyBuf = Buffer.isBuffer(options.body) ? options.body : Buffer.from(String(options.body), 'utf8');
+        if (!headers['Content-Length'] && !headers['content-length']) {
+            headers['Content-Length'] = String(bodyBuf.length);
+        }
+    }
+    return { method, headers, bodyBuf };
+}
+
+function httpsDirectRequest(targetUrl, options = {}, timeoutMs = 12000, _redirectsLeft = 3) {
+    return new Promise((resolve, reject) => {
+        const u = new URL(targetUrl);
+        const { method, headers, bodyBuf } = prepareHttpsRequestArgs(options);
+
+        const req = https.request({
+            hostname: u.hostname,
+            port: u.port ? Number(u.port) : 443,
+            path: `${u.pathname}${u.search}`,
+            method,
+            headers,
+            family: 4,
+            agent: false,
+            timeout: timeoutMs
+        }, (res) => {
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && method === 'GET' && _redirectsLeft > 0) {
+                res.resume();
+                const nextUrl = new URL(res.headers.location, targetUrl).toString();
+                return httpsDirectRequest(nextUrl, options, timeoutMs, _redirectsLeft - 1).then(resolve, reject);
+            }
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => resolve(buildCompatResponse(res.statusCode || 0, res.statusMessage, res.headers, Buffer.concat(chunks))));
+            res.on('error', reject);
+        });
+
+        req.on('timeout', () => {
+            const err = new Error(`India Post HTTPS request timed out after ${timeoutMs}ms`);
+            err.code = 'ETIMEDOUT';
+            req.destroy(err);
+        });
+        req.on('error', reject);
+        if (bodyBuf) req.write(bodyBuf);
+        req.end();
+    });
+}
+
+function httpsViaConnectProxy(targetUrl, options = {}, proxyUrlStr, timeoutMs = 15000, _redirectsLeft = 3) {
+    return new Promise((resolve, reject) => {
+        const target = new URL(targetUrl);
+        const proxy = new URL(proxyUrlStr);
+        if (proxy.protocol !== 'http:' && proxy.protocol !== 'https:') {
+            return reject(new Error(`Unsupported INDIA_POST_PROXY_URL protocol "${proxy.protocol}". Use http:// or https://.`));
+        }
+
+        const targetHost = target.hostname;
+        const targetPort = target.port ? Number(target.port) : 443;
+        const proxyHeaders = {
+            Host: `${targetHost}:${targetPort}`,
+            'User-Agent': DEFAULT_UA
+        };
+        if (proxy.username || proxy.password) {
+            const auth = Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64');
+            proxyHeaders['Proxy-Authorization'] = `Basic ${auth}`;
+        }
+
+        const proxyClient = proxy.protocol === 'https:' ? https : http;
+        let settled = false;
+        const fail = (err) => {
+            if (!settled) {
+                settled = true;
+                reject(err);
+            }
+        };
+
+        const connectReq = proxyClient.request({
+            hostname: proxy.hostname,
+            port: proxy.port ? Number(proxy.port) : (proxy.protocol === 'https:' ? 443 : 80),
+            method: 'CONNECT',
+            path: `${targetHost}:${targetPort}`,
+            headers: proxyHeaders,
+            timeout: timeoutMs
+        });
+
+        connectReq.on('timeout', () => {
+            const err = new Error(`Proxy CONNECT timed out after ${timeoutMs}ms`);
+            err.code = 'ETIMEDOUT';
+            connectReq.destroy(err);
+        });
+        connectReq.on('error', fail);
+
+        connectReq.on('connect', (proxyRes, socket, head) => {
+            if (proxyRes.statusCode !== 200) {
+                socket.destroy();
+                return fail(new Error(`INDIA_POST_PROXY_URL CONNECT rejected with HTTP ${proxyRes.statusCode}`));
+            }
+            if (head && head.length) {
+                socket.unshift(head);
+            }
+
+            const agent = new https.Agent({ keepAlive: false });
+            agent.createConnection = () => {
+                const tlsSocket = tls.connect({ socket, servername: targetHost });
+                tlsSocket.on('error', fail);
+                return tlsSocket;
+            };
+
+            const { method, headers: reqHeaders, bodyBuf } = prepareHttpsRequestArgs(options, {
+                Host: target.host,
+                Connection: 'close'
+            });
+
+            const req = https.request({
+                hostname: targetHost,
+                port: targetPort,
+                path: `${target.pathname}${target.search}`,
+                method,
+                headers: reqHeaders,
+                agent,
+                timeout: timeoutMs
+            }, (res) => {
+                if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && method === 'GET' && _redirectsLeft > 0) {
+                    res.resume();
+                    settled = true;
+                    const nextUrl = new URL(res.headers.location, targetUrl).toString();
+                    return httpsViaConnectProxy(nextUrl, options, proxyUrlStr, timeoutMs, _redirectsLeft - 1).then(resolve, reject);
+                }
+                const chunks = [];
+                res.on('data', (c) => chunks.push(c));
+                res.on('end', () => {
+                    if (!settled) {
+                        settled = true;
+                        resolve(buildCompatResponse(res.statusCode || 0, res.statusMessage, res.headers, Buffer.concat(chunks)));
+                    }
+                });
+                res.on('error', fail);
+            });
+
+            req.on('timeout', () => {
+                const err = new Error(`Tunneled HTTPS request timed out after ${timeoutMs}ms`);
+                err.code = 'ETIMEDOUT';
+                req.destroy(err);
+            });
+            req.on('error', fail);
+            if (bodyBuf) req.write(bodyBuf);
+            req.end();
+        });
+
+        connectReq.end();
+    });
+}
+
+function enrichFetchError(err, url) {
+    if (!err) return new Error(`Unknown network error contacting ${url}`);
+    const details = [];
+    let causeCode = err.code || null;
+    let cur = err;
+    for (let depth = 0; depth < 4 && cur; depth++) {
+        if (cur.code && !causeCode) causeCode = cur.code;
+        const parts = [];
+        if (cur.code) parts.push(cur.code);
+        if (cur.message && cur.message !== 'fetch failed') parts.push(cur.message);
+        if (cur.address) parts.push(`${cur.address}${cur.port ? ':' + cur.port : ''}`);
+        if (parts.length) details.push(parts.join(' '));
+        cur = cur.cause;
+    }
+
+    const region = process.env.VERCEL_REGION || (process.env.VERCEL ? 'vercel' : 'local');
+    const uniqueDetail = [...new Set(details.filter(Boolean))].join(' | ');
+    let msg = uniqueDetail
+        ? `${err.message || 'fetch failed'} [${uniqueDetail}] (region: ${region})`
+        : `${err.message || 'fetch failed'} (region: ${region})`;
+
+    const isBlockedOrTimeout = /TIMEOUT|TIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET/i.test(msg);
+    if (process.env.VERCEL && isBlockedOrTimeout) {
+        msg += ' — India Post portal (app.indiapost.gov.in) blocks non-Indian or cloud datacenter IPs; deploy in Vercel region bom1 (Mumbai) or set INDIA_POST_PROXY_URL.';
+    }
+
+    const enriched = new Error(msg);
+    enriched.cause = err;
+    enriched.causeCode = causeCode;
+    return enriched;
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -275,29 +513,45 @@ class IndiaPostPortalBot {
         return Array.from(this.cookies.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
     }
 
-    async resilientFetch(url, options = {}, retries = 3) {
+    async resilientFetch(url, options = {}, retries = (process.env.VERCEL ? 2 : 3)) {
+        const proxyUrl = (process.env.INDIA_POST_PROXY_URL || '').trim();
+        const timeoutMs = process.env.VERCEL ? 8000 : 12000;
         let lastErr = null;
         for (let i = 0; i < retries; i++) {
             try {
-                return await fetch(url, options);
+                if (proxyUrl) {
+                    return await httpsViaConnectProxy(url, options, proxyUrl, timeoutMs + 4000);
+                }
+                try {
+                    return await fetch(url, {
+                        ...options,
+                        signal: options.signal || AbortSignal.timeout(timeoutMs)
+                    });
+                } catch (fetchErr) {
+                    // Fallback to direct IPv4 node:https if undici fetch fails (e.g. connect timeout / IPv6 / socket pool quirk)
+                    lastErr = fetchErr;
+                    return await httpsDirectRequest(url, options, timeoutMs);
+                }
             } catch (err) {
                 lastErr = err;
-                const delay = 350 * (i + 1);
-                await new Promise(r => setTimeout(r, delay));
+                if (i < retries - 1) {
+                    const delay = 350 * (i + 1);
+                    await new Promise(r => setTimeout(r, delay));
+                }
             }
         }
-        throw lastErr;
+        throw enrichFetchError(lastErr, url);
     }
 
     async ensureHandshake(force = false) {
         if (!force && this.handshake && (Date.now() - this.handshake.receivedAt) < (this.handshake.expiresInMs - 300000)) {
             return this.handshake;
         }
+        const headers = { 'User-Agent': DEFAULT_UA };
+        const cookieStr = this.cookieHeader();
+        if (cookieStr) headers.Cookie = cookieStr;
         const res = await this.resilientFetch(`${BASE_URL}/api/security/handshake?mode=form`, {
-            headers: {
-                'User-Agent': DEFAULT_UA,
-                Cookie: this.cookieHeader()
-            }
+            headers
         });
         this.absorbCookies(res.headers);
         if (!res.ok) {
@@ -357,18 +611,20 @@ class IndiaPostPortalBot {
             const actionId = this.actionIds[actionNameOrId] || actionNameOrId;
             const hs = await this.ensureHandshake(attempt > 0);
             const secHeaders = this.signAction(actionId, bodyStr, hs);
+            const cookieStr = this.cookieHeader();
+            const headers = {
+                'User-Agent': DEFAULT_UA,
+                Accept: 'text/x-component',
+                'Content-Type': 'text/plain;charset=UTF-8',
+                'next-action': actionId,
+                Referer: `${BASE_URL}${pagePath.split('?')[0]}`,
+                Origin: ORIGIN,
+                ...secHeaders
+            };
+            if (cookieStr) headers.Cookie = cookieStr;
             const res = await this.resilientFetch(`${BASE_URL}${pagePath}`, {
                 method: 'POST',
-                headers: {
-                    'User-Agent': DEFAULT_UA,
-                    Cookie: this.cookieHeader(),
-                    Accept: 'text/x-component',
-                    'Content-Type': 'text/plain;charset=UTF-8',
-                    'next-action': actionId,
-                    Referer: `${BASE_URL}${pagePath.split('?')[0]}`,
-                    Origin: ORIGIN,
-                    ...secHeaders
-                },
+                headers,
                 body: bodyStr
             });
             this.absorbCookies(res.headers);
@@ -475,44 +731,54 @@ class IndiaPostPortalBot {
             }
         };
 
-        emit('auth', `Authenticating with India Post Customer Portal for ${clean}...`, 18);
-        await this.ensureAuthenticated();
+        try {
+            emit('auth', `Authenticating with India Post Customer Portal for ${clean}...`, 18);
+            await this.ensureAuthenticated();
 
-        emit('fetch', `Fetching live tracking status for ${clean} from India Post...`, 48);
-        let res = await this.callAction('/track', 'trackAction', [{ articleNumber: clean }]);
-        if (!res?.ok && res?.message?.toLowerCase().includes('unauthorized')) {
-            emit('auth', `Session refreshed, re-authenticating for ${clean}...`, 55);
-            await this.ensureAuthenticated(true);
-            res = await this.callAction('/track', 'trackAction', [{ articleNumber: clean }]);
-        }
-
-        const normalized = res?.journey ? normalizeIndiaPostJourney(res.journey) : null;
-        let aviraSync = null;
-        if (normalized) {
-            emit('db', `Updating PostgreSQL status "${normalized.status}" for ${clean}...`, 78);
-            await this.persistTrackingUpdates([normalized]);
-            if (normalized.status === 'Delivered') {
-                emit('avira', `${clean} is Delivered! Marking order DELIVERED on Avira Global...`, 92);
-                const avgTrackingBot = require('./avg_tracking_push_bot');
-                aviraSync = await avgTrackingBot.syncDeliveredOrdersToAviraByTracking([normalized.tracking]).catch((err) => ({
-                    success: false,
-                    error: err.message
-                }));
+            emit('fetch', `Fetching live tracking status for ${clean} from India Post...`, 48);
+            let res = await this.callAction('/track', 'trackAction', [{ articleNumber: clean }]);
+            if (!res?.ok && res?.message?.toLowerCase().includes('unauthorized')) {
+                emit('auth', `Session refreshed, re-authenticating for ${clean}...`, 55);
+                await this.ensureAuthenticated(true);
+                res = await this.callAction('/track', 'trackAction', [{ articleNumber: clean }]);
             }
+
+            const normalized = res?.journey ? normalizeIndiaPostJourney(res.journey) : null;
+            let aviraSync = null;
+            if (normalized) {
+                emit('db', `Updating PostgreSQL status "${normalized.status}" for ${clean}...`, 78);
+                await this.persistTrackingUpdates([normalized]);
+                if (normalized.status === 'Delivered') {
+                    emit('avira', `${clean} is Delivered! Marking order DELIVERED on Avira Global...`, 92);
+                    const avgTrackingBot = require('./avg_tracking_push_bot');
+                    aviraSync = await avgTrackingBot.syncDeliveredOrdersToAviraByTracking([normalized.tracking]).catch((err) => ({
+                        success: false,
+                        error: err.message
+                    }));
+                }
+            }
+
+            const summaryText = normalized
+                ? `${clean}: ${normalized.status}${normalized.destination ? ' · ' + normalized.destination : ''}${normalized.deliveryDate ? ' (Delivered ' + normalized.deliveryDate + ')' : ''} — ${normalized.eventText}`
+                : (res?.message || `No journey found on India Post for ${clean}`);
+            emit('complete', summaryText, 100);
+
+            return {
+                success: Boolean(res?.ok),
+                message: summaryText,
+                raw: res?.journey || null,
+                normalized,
+                aviraSync
+            };
+        } catch (err) {
+            logger.indiaPostBot('ERROR', `India Post Single Track Failed (${clean}): ${err.message}`, {
+                tracking: clean,
+                error: err.message,
+                causeCode: err.causeCode || err.cause?.code || null,
+                region: process.env.VERCEL_REGION || (process.env.VERCEL ? 'vercel' : 'local')
+            });
+            throw err;
         }
-
-        const summaryText = normalized
-            ? `${clean}: ${normalized.status}${normalized.destination ? ' · ' + normalized.destination : ''}${normalized.deliveryDate ? ' (Delivered ' + normalized.deliveryDate + ')' : ''} — ${normalized.eventText}`
-            : (res?.message || `No journey found on India Post for ${clean}`);
-        emit('complete', summaryText, 100);
-
-        return {
-            success: Boolean(res?.ok),
-            message: summaryText,
-            raw: res?.journey || null,
-            normalized,
-            aviraSync
-        };
     }
 
     async _trackRawBatch(cleanList) {
@@ -873,7 +1139,12 @@ class IndiaPostPortalBot {
                 message: `India Post Sync Failed: ${err.message}`,
                 error: err.message
             };
-            logger.indiaPostBot('ERROR', `India Post Sync Failed: ${err.message}`, { trigger, error: err.message });
+            logger.indiaPostBot('ERROR', `India Post Sync Failed: ${err.message}`, {
+                trigger,
+                error: err.message,
+                causeCode: err.causeCode || err.cause?.code || null,
+                region: process.env.VERCEL_REGION || (process.env.VERCEL ? 'vercel' : 'local')
+            });
             return { success: false, error: err.message, message: err.message };
         } finally {
             this.isSyncing = false;

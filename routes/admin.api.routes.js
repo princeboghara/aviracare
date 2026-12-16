@@ -4095,16 +4095,26 @@ router.post('/indiapost-set-daily-times', async (req, res) => {
     }
 });
 
-// 🚀 4. Run India Post Sync Now (Background / Async)
+// 🚀 4. Run India Post Sync Now (Background on VPS/Local; Awaited on Vercel Serverless)
 router.post('/indiapost-run-now', async (req, res) => {
     try {
         if (indiaPostBot.isSyncing) {
             return res.json({ success: false, msg: 'India Post sync is already running.' });
         }
-        indiaPostBot.syncAllActiveTracking({
+        const syncPromise = indiaPostBot.syncAllActiveTracking({
             trigger: 'manual',
             forceAll: Boolean(req.body?.forceAll)
-        }).catch((err) => {
+        });
+        if (process.env.VERCEL) {
+            const result = await syncPromise;
+            return res.json({
+                success: Boolean(result?.success),
+                completed: true,
+                msg: result?.message || (result?.success ? 'India Post sync completed.' : 'India Post sync failed.'),
+                ...result
+            });
+        }
+        syncPromise.catch((err) => {
             console.error('On-demand India Post sync error:', err);
         });
         return res.json({ success: true, msg: 'India Post Portal login & tracking sync initiated in background.' });

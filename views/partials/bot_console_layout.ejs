@@ -1513,13 +1513,22 @@
                     alert(`${BOT_CFG.title} is currently PAUSED. Click "Start Bot" first to authorize bulk tracking pushes.`);
                     return;
                 }
+                const btn = this;
                 const icon = document.getElementById('btnRunNowIcon');
+                btn.disabled = true;
                 icon.className = 'fa-solid fa-spinner fa-spin text-xs text-amber-300';
                 try {
                     const res = await fetch(BOT_CFG.endpoints.runNow, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                     const data = await res.json();
                     if (!data.success) {
                         alert(data.msg || data.message || 'Unable to trigger bot');
+                        await refreshAll();
+                    } else if (data.completed) {
+                        botState.isRunning = false;
+                        botState.message = data.msg || data.message || 'Sync completed.';
+                        renderStatusUI();
+                        announce(botState.message);
+                        await refreshAll();
                     } else {
                         botState.isRunning = true;
                         botState.message = data.msg || data.message || 'Running manual cycle...';
@@ -1530,6 +1539,7 @@
                 } catch (err) {
                     alert(err.message);
                 } finally {
+                    btn.disabled = false;
                     icon.className = 'fa-solid fa-bolt text-xs text-amber-300';
                 }
             });
