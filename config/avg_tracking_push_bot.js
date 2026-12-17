@@ -41,7 +41,7 @@ function resolvePushPayloadForOrder(row, existingAvgStatus = '') {
     const rawTracking = String(row?.tracking_no || '').trim().toUpperCase();
     const avgStatus = String(existingAvgStatus || row?.avg_status || '').trim().toUpperCase();
 
-    if (!row || dispatchStatus === 'PENDING' || dispatchStatus === 'WAITING') {
+    if (!row || dispatchStatus === 'PENDING' || dispatchStatus === 'PACKED' || dispatchStatus === 'WAITING') {
         return { shouldPush: false, reason: 'unshipped-status' };
     }
 

@@ -12,8 +12,8 @@ const orderSyncBot = require('./order_sync');
 const { decodeHtmlEntities, stripTags } = require('./order_details_parser');
 
 const SHIPPED_ACTIVE_STATUSES = new Set(['DISPATCHED', 'REDISPATCHED']);
-const UNSHIPPED_RESERVED_STATUSES = new Set(['PENDING', 'WAITING']);
-const NON_STOCK_DEDUCTING_STATUSES = new Set(['PENDING', 'WAITING', 'SHOPPY']);
+const UNSHIPPED_RESERVED_STATUSES = new Set(['PENDING', 'PACKED', 'WAITING']);
+const NON_STOCK_DEDUCTING_STATUSES = new Set(['PENDING', 'PACKED', 'WAITING', 'SHOPPY']);
 const REVERSIBLE_DEDUCTED_STATUSES = new Set(['DISPATCHED', 'REDISPATCHED', 'SHOPPY']);
 
 // Verified 12 individual component products inside "12 Products Combo" (AV-CB-001)
@@ -1079,7 +1079,7 @@ async function getStockOverview() {
             WHERE items_json IS NOT NULL
               AND jsonb_array_length(items_json) > 0
               AND (
-                  UPPER(TRIM(COALESCE(dispatch_status, 'PENDING'))) = 'PENDING'
+                  UPPER(TRIM(COALESCE(dispatch_status, 'PENDING'))) IN ('PENDING', 'PACKED')
                   OR id > $1::bigint
               )
         `, [baseId]);
@@ -1123,7 +1123,7 @@ async function getStockOverview() {
 
     for (const ord of ordersRes.rows) {
         const status = String(ord.dispatch_status || 'PENDING').toUpperCase().trim();
-        const isPendingDispatch = status === 'PENDING';
+        const isPendingDispatch = status === 'PENDING' || status === 'PACKED';
 
         const { resolved, unmatched } = resolveOrderItemsList(ord.items_json, products);
 

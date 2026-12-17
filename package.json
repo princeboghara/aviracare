@@ -1,10 +1,12 @@
 {
   "name": "aviracaresystem",
-  "version": "1.0.0",
-  "description": "",
+  "version": "2.2.0",
+  "description": "AviraCare High-Performance Orders, Dispatch, Stock & India Post Automation System",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "node scripts/verify_build.js",
+    "verify": "node scripts/verify_build.js"
   },
   "keywords": [],
   "author": "",

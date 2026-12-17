@@ -139,6 +139,7 @@ async function renderOrdersSectionPage(req, res, activeSection = 'PENDING') {
 
 router.get('/orders-master', checkAdmin, (req, res) => res.redirect('/admin/orders/pending'));
 router.get('/orders/pending', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'PENDING'));
+router.get('/orders/packed', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'PACKED'));
 router.get('/orders/waiting', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'WAITING'));
 router.get('/orders/dispatched', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'DISPATCHED'));
 router.get('/orders/shoppy', checkAdmin, (req, res) => renderOrdersSectionPage(req, res, 'SHOPPY'));
@@ -363,7 +364,9 @@ router.get('/settings', checkAdmin, async (req, res) => {
         const mins = Math.floor((uptimeSec % 3600) / 60);
         const uptimeFormatted = `${days > 0 ? days + 'd ' : ''}${hours}h ${mins}m`;
 
+        const { APP_VERSION } = require('../config/version');
         const serverStats = {
+            appVersion: APP_VERSION,
             nodeVersion: process.version,
             platform: process.platform,
             arch: process.arch,
@@ -515,7 +518,6 @@ router.get('/article-report', checkAdmin, async (req, res) => {
     try {
         const { getConsignmentSummary } = require('../config/article_report');
         const indiaPostBot = require('../config/indiapost_bot');
-        const { formatMultiDailyLabel } = require('../config/schedule_helpers');
         const [report] = await Promise.all([
             getConsignmentSummary({
                 search: req.query.search || '',
@@ -524,10 +526,7 @@ router.get('/article-report', checkAdmin, async (req, res) => {
             }),
             indiaPostBot.ensureSettingsLoaded()
         ]);
-        const botStatus = {
-            isBotEnabled: indiaPostBot.isBotEnabled,
-            dailyTimesLabel: formatMultiDailyLabel([indiaPostBot.dailyTime1Ist, indiaPostBot.dailyTime2Ist])
-        };
+        const botStatus = indiaPostBot.getDisplayBotStatus();
         res.render('admin/article_report', {
             report,
             botStatus,
@@ -549,12 +548,26 @@ router.get('/article-report', checkAdmin, async (req, res) => {
                     pendingCount: 0,
                     botSkippedBarcodes: 0,
                     botActiveTrackBarcodes: 0,
-                    aviraDeliveredMismatchCount: 0
+                    aviraDeliveredMismatchCount: 0,
+                    todayDateLabel: '',
+                    todayShortDateLabel: '',
+                    todayDeliveredCount: 0,
+                    todayExpectedDeliveredCount: 0,
+                    todayExpectedPendingOfdCount: 0,
+                    avgDeliveryDays: null,
+                    avgDispatchDays: null,
+                    stuckActiveCount: 0
                 },
                 consignments: [],
                 latestDelivered: [],
                 totalDeliveredCount: 0,
-                recentDeliveryDates: []
+                recentDeliveryDates: [],
+                performanceReport: {
+                    speedSummary: { avgDeliveryDays: null, fastestDays: null, slowestDays: null, deliveredWithDaysCount: 0, avgDispatchDays: null, dispatchMeasuredCount: 0, buckets: { fast_0_3: 0, normal_4_5: 0, slow_6_8: 0, very_slow_9_plus: 0 } },
+                    agingSummary: { activeMeasuredCount: 0, stuckCount: 0, issueCount: 0, buckets: { fresh_0_3: 0, mid_4_7: 0, aging_8_plus: 0 } },
+                    states: [],
+                    hotspots: []
+                }
             },
             botStatus: null,
             initialConsignment: null,

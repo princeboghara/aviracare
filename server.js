@@ -9,6 +9,7 @@ const session = require('express-session');
 require('dotenv').config();
 
 const db = require('./db');
+const { APP_VERSION, APP_SHORT_VERSION } = require('./config/version');
 const memberRoutes = require('./routes/member.routes');
 const adminRoutes = require('./routes/admin.routes');
 const adminApiRoutes = require('./routes/admin.api.routes');
@@ -69,9 +70,11 @@ app.use(session({
     }
 }));
 
-// 🗄️ Active Database Information Engine (Available across all EJS Views)
+// 🗄️ Active Database & Release Information Engine (Available across all EJS Views)
 app.use((req, res, next) => {
     res.locals.dbInfo = db.getDbInfo();
+    res.locals.appVersion = APP_VERSION;
+    res.locals.appShortVersion = APP_SHORT_VERSION;
     next();
 });
 
@@ -122,7 +125,7 @@ process.on('unhandledRejection', (reason) => {
 // 🌐 Server Boot & Auto Index Optimization
 if (!process.env.VERCEL) {
     app.listen(PORT, async () => {
-        console.log(`✅ AviraCare High-Performance System running on port ${PORT}`);
+        console.log(`✅ AviraCare High-Performance System ${APP_SHORT_VERSION} (${APP_VERSION}) running on port ${PORT}`);
         // Auto-verify and create DB indexes on startup
         try {
             await db.initIndexes();

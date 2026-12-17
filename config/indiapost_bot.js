@@ -280,6 +280,8 @@ function enrichFetchError(err, url) {
     return enriched;
 }
 
+const DELIVERED_RECHECK_DAYS = 7;
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function formatIndiaPostDate(raw) {
@@ -341,11 +343,14 @@ function normalizeIndiaPostJourney(journey) {
     const evNote = String(latestEvent?.note || '').trim();
     const evOffice = String(latestEvent?.office || '').trim();
     const evDate = String(latestEvent?.date || '').trim();
+    const evCombined = `${evStatus} ${evNote}`.toLowerCase().trim();
     const combined = `${rawStatus} ${evStatus} ${evNote}`.toLowerCase();
 
     let status = 'In Transit';
     if (/return|rto/.test(combined)) {
         status = 'Returned';
+    } else if (evCombined && /undeliver|non.?deliver|not deliver|redirect|missent|refused|insufficient|door lock|on hold|\bhold\b/.test(evCombined)) {
+        status = /hold/.test(evCombined) ? 'On Hold' : 'In Transit';
     } else if (/\bdelivered\b/.test(combined) && !/non.?deliver|undeliver|not deliver/.test(combined)) {
         status = 'Delivered';
     } else if (/out for delivery/.test(combined)) {
@@ -393,7 +398,7 @@ class IndiaPostPortalBot {
         this.sessionReadyAt = 0;
 
         this.isBotEnabled = true;
-        this.scheduleMode = 'twice_daily';
+        this.scheduleMode = 'interval';
         this.dailyTime1Ist = '10:00';
         this.dailyTime2Ist = '20:00';
         this.syncIntervalMinutes = parseInt(process.env.INDIA_POST_BOT_INTERVAL_MINUTES || '60', 10) || 60;
@@ -418,7 +423,7 @@ class IndiaPostPortalBot {
             totalArticles: 0,
             syncedArticles: 0,
             updatedRecords: 0,
-            message: 'Scheduled twice daily (10:00 AM & 8:00 PM IST)',
+            message: 'Scheduled every 60 mins',
             error: null,
             lastSummary: null
         };
@@ -467,7 +472,7 @@ class IndiaPostPortalBot {
             if (settings[SETTING_KEY_SCHEDULE_MODE] === 'twice_daily' || settings[SETTING_KEY_SCHEDULE_MODE] === 'interval') {
                 this.scheduleMode = settings[SETTING_KEY_SCHEDULE_MODE];
             } else {
-                this.scheduleMode = 'twice_daily';
+                this.scheduleMode = 'interval';
             }
             if (settings[SETTING_KEY_DAILY_TIME_1] !== undefined) {
                 this.dailyTime1Ist = normalizeDailyTimeHHMM(settings[SETTING_KEY_DAILY_TIME_1], '10:00');
@@ -861,7 +866,8 @@ class IndiaPostPortalBot {
                 destination = COALESCE(NULLIF(u.destination, ''), mb.destination),
                 booked_date = COALESCE(NULLIF(u.booked_date, ''), mb.booked_date),
                 delivery_date = CASE
-                    WHEN u.status = 'Delivered' THEN COALESCE(NULLIF(u.delivery_date, ''), mb.delivery_date, TO_CHAR(NOW(), 'DD Mon YYYY'))
+                    WHEN u.status = 'Delivered' THEN COALESCE(NULLIF(u.delivery_date, ''), NULLIF(mb.delivery_date, ''), TO_CHAR((NOW() AT TIME ZONE 'Asia/Kolkata')::date, 'DD Mon YYYY'))
+                    WHEN NOT u.is_placeholder THEN ''
                     ELSE mb.delivery_date
                 END,
                 last_sync_time = NOW()
@@ -898,7 +904,8 @@ class IndiaPostPortalBot {
                 india_post_destination = COALESCE(NULLIF(u.destination, ''), om.india_post_destination),
                 india_post_booked_date = COALESCE(NULLIF(u.booked_date, ''), om.india_post_booked_date),
                 india_post_delivery_date = CASE
-                    WHEN u.status = 'Delivered' THEN COALESCE(NULLIF(u.delivery_date, ''), om.india_post_delivery_date)
+                    WHEN u.status = 'Delivered' THEN COALESCE(NULLIF(u.delivery_date, ''), NULLIF(om.india_post_delivery_date, ''), TO_CHAR((NOW() AT TIME ZONE 'Asia/Kolkata')::date, 'DD Mon YYYY'))
+                    WHEN NOT u.is_placeholder THEN NULL
                     ELSE om.india_post_delivery_date
                 END,
                 india_post_synced_at = NOW()
@@ -953,29 +960,14 @@ class IndiaPostPortalBot {
             await this.ensureIndiaPostSchema();
             this.updateProgress('Collecting active tracking numbers from Orders & Master DB...', 8, onProgress);
 
-            const whereDeliveredFilter = forceAll
-                ? ''
-                : `WHERE NOT (
-                       EXISTS (
-                           SELECT 1 FROM main_database mb2
-                           WHERE UPPER(TRIM(mb2.tracking)) = t.trk
-                             AND LOWER(COALESCE(mb2.delivery_status, '')) LIKE '%delivered%'
-                             AND LOWER(COALESCE(mb2.delivery_status, '')) NOT LIKE '%undeliver%'
-                             AND LOWER(COALESCE(mb2.delivery_status, '')) NOT LIKE '%non%deliver%'
-                             AND LOWER(COALESCE(mb2.delivery_status, '')) NOT LIKE '%not deliver%'
-                       )
-                       OR EXISTS (
-                           SELECT 1 FROM orders_master om2
-                           WHERE (
-                               UPPER(TRIM(COALESCE(om2.tracking_no, ''))) = t.trk
-                               OR (UPPER(COALESCE(om2.tracking_no, '')) LIKE 'WITH%' AND UPPER(COALESCE((regexp_match(om2.tracking_no, '\\(([A-Za-z0-9]+)\\)'))[1], '')) = t.trk)
-                           )
-                             AND LOWER(COALESCE(om2.india_post_status, '')) LIKE '%delivered%'
-                             AND LOWER(COALESCE(om2.india_post_status, '')) NOT LIKE '%undeliver%'
-                             AND LOWER(COALESCE(om2.india_post_status, '')) NOT LIKE '%non%deliver%'
-                             AND LOWER(COALESCE(om2.india_post_status, '')) NOT LIKE '%not deliver%'
-                       )
-                   )`;
+            const isDeliveredSql = (col) => `(
+                LOWER(COALESCE(${col}, '')) LIKE '%delivered%'
+                AND LOWER(COALESCE(${col}, '')) NOT LIKE '%undeliver%'
+                AND LOWER(COALESCE(${col}, '')) NOT LIKE '%non%deliver%'
+                AND LOWER(COALESCE(${col}, '')) NOT LIKE '%not deliver%'
+                AND LOWER(COALESCE(${col}, '')) NOT LIKE '%return%'
+                AND LOWER(COALESCE(${col}, '')) NOT LIKE '%rto%'
+            )`;
 
             const limitSql = (Number.isInteger(limit) && limit > 0) ? `LIMIT ${limit}` : '';
             const trkRes = await pool.query(`
@@ -991,27 +983,79 @@ class IndiaPostPortalBot {
                     SELECT UPPER(TRIM(tracking)) AS trk, sr_no AS sort_ord
                     FROM main_database
                     WHERE tracking ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$'
-                )
-                SELECT t.trk
-                FROM (
+                ),
+                barcode_keys AS (
                     SELECT trk, MAX(sort_ord) AS latest_ord
                     FROM all_barcodes
                     WHERE trk ~ '^[A-Z]{2}[0-9]{9}[A-Z]{2}$'
                     GROUP BY trk
-                ) t
-                ${whereDeliveredFilter}
-                ORDER BY t.latest_ord DESC
+                ),
+                status_sources AS (
+                    SELECT
+                        UPPER(TRIM(COALESCE(
+                            NULLIF((regexp_match(om2.tracking_no, '\\(([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})\\)'))[1], ''),
+                            om2.tracking_no
+                        ))) AS trk,
+                        om2.india_post_status AS status,
+                        om2.india_post_delivery_date AS deliv_date,
+                        om2.india_post_synced_at AS synced_at,
+                        1 AS src_prio,
+                        om2.id AS src_ord
+                    FROM orders_master om2
+                    WHERE om2.tracking_no ~ '[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}'
+                    UNION ALL
+                    SELECT
+                        UPPER(TRIM(mb2.tracking)) AS trk,
+                        mb2.delivery_status AS status,
+                        mb2.delivery_date AS deliv_date,
+                        mb2.last_sync_time AS synced_at,
+                        2 AS src_prio,
+                        mb2.sr_no AS src_ord
+                    FROM main_database mb2
+                    WHERE mb2.tracking ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$'
+                ),
+                latest_state AS (
+                    SELECT DISTINCT ON (trk)
+                        trk,
+                        ${isDeliveredSql('status')} AS is_delivered,
+                        COALESCE(
+                            CASE
+                                WHEN TRIM(COALESCE(deliv_date, '')) ~ '^[0-9]{1,2} [A-Za-z]{3} [0-9]{4}$'
+                                THEN TO_DATE(TRIM(deliv_date), 'DD Mon YYYY')
+                                ELSE NULL
+                            END,
+                            (synced_at AT TIME ZONE 'Asia/Kolkata')::date
+                        ) AS eff_deliv_date
+                    FROM status_sources
+                    ORDER BY trk, src_prio ASC, COALESCE(synced_at, TIMESTAMP '1970-01-01') DESC, src_ord DESC
+                )
+                SELECT bk.trk, COALESCE(ls.is_delivered, FALSE) AS was_delivered
+                FROM barcode_keys bk
+                LEFT JOIN latest_state ls ON ls.trk = bk.trk
+                ${forceAll ? '' : `
+                WHERE NOT (
+                    COALESCE(ls.is_delivered, FALSE)
+                    AND ls.eff_deliv_date IS NOT NULL
+                    AND ls.eff_deliv_date < ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - ${DELIVERED_RECHECK_DAYS})
+                )`}
+                ORDER BY bk.latest_ord DESC
                 ${limitSql}
             `);
 
-            const targets = trkRes.rows.map(r => r.trk).filter(Boolean);
+            const targets = [];
+            const previouslyDeliveredSet = new Set();
+            for (const row of trkRes.rows) {
+                if (!row.trk) continue;
+                targets.push(row.trk);
+                if (row.was_delivered) previouslyDeliveredSet.add(row.trk);
+            }
             this.lastStatus.totalArticles = targets.length;
             this.lastStatus.syncedArticles = 0;
             this.lastStatus.updatedRecords = 0;
 
             if (targets.length === 0) {
                 this.lastDurationMs = Date.now() - startedAt;
-                const msg = 'All India Post tracking numbers are already up to date (Delivered).';
+                const msg = `All active & ${DELIVERED_RECHECK_DAYS}-day post-delivery India Post parcels are up to date.`;
                 this.lastStatus.lastRun = new Date().toISOString();
                 this.lastStatus.success = true;
                 this.lastStatus.message = msg;
@@ -1040,6 +1084,7 @@ class IndiaPostPortalBot {
             let placeholderCount = 0;
             let notFoundCount = 0;
             const newlyDeliveredBarcodes = [];
+            const postDeliveryFlips = [];
 
             for (let bIdx = 0; bIdx < batches.length; bIdx++) {
                 const batch = batches[bIdx];
@@ -1051,6 +1096,13 @@ class IndiaPostPortalBot {
 
                 for (const it of res.journeys) {
                     totalSynced++;
+                    if (previouslyDeliveredSet.has(it.tracking) && !it.isPlaceholder && it.status !== 'Delivered') {
+                        postDeliveryFlips.push({
+                            tracking: it.tracking,
+                            newStatus: it.status,
+                            event: it.eventText
+                        });
+                    }
                     if (it.isPlaceholder) placeholderCount++;
                     else if (it.status === 'Delivered') {
                         deliveredCount++;
@@ -1089,12 +1141,21 @@ class IndiaPostPortalBot {
                     : new Date(Date.now() + Math.max(1, this.syncIntervalMinutes) * 60 * 1000).toISOString();
             }
 
+            if (postDeliveryFlips.length > 0) {
+                logger.indiaPostBot('WARN', `Post-delivery status change detected on ${postDeliveryFlips.length} parcel(s) within 7d window: ${postDeliveryFlips.map(f => `${f.tracking} -> ${f.newStatus}`).join(', ')}`, {
+                    trigger,
+                    postDeliveryFlips
+                });
+            }
+
             const summary = {
                 targets: targets.length,
                 syncedArticles: totalSynced,
                 updatedMain: totalUpdatedMain,
                 updatedOrdersMaster: totalUpdatedOrders,
                 deliveredCount,
+                deliveredRecheckTracked: previouslyDeliveredSet.size,
+                postDeliveryFlipCount: postDeliveryFlips.length,
                 aviraDeliveredUpdated,
                 outForDeliveryCount,
                 inTransitCount,
@@ -1106,7 +1167,9 @@ class IndiaPostPortalBot {
             };
 
             const aviraNote = aviraDeliveredUpdated > 0 ? `, ${aviraDeliveredUpdated} marked DELIVERED on Avira` : '';
-            const msg = `Synced ${totalSynced}/${targets.length} active parcels (${deliveredCount} Delivered${aviraNote}, ${outForDeliveryCount} Out for Delivery, ${inTransitCount + dispatchedCount} In Transit, ${returnedCount} Returned, ${placeholderCount + notFoundCount} Pending/Awaiting Scan) in ${(this.lastDurationMs / 1000).toFixed(1)}s.`;
+            const flipNote = postDeliveryFlips.length > 0 ? `, ${postDeliveryFlips.length} Post-Delivery Flip(s) to Return/Transit!` : '';
+            const recheckNote = previouslyDeliveredSet.size > 0 ? ` incl. ${previouslyDeliveredSet.size} in ${DELIVERED_RECHECK_DAYS}d check` : '';
+            const msg = `Synced ${totalSynced}/${targets.length} parcels${recheckNote} (${deliveredCount} Delivered${aviraNote}, ${outForDeliveryCount} Out for Delivery, ${inTransitCount + dispatchedCount} In Transit, ${returnedCount} Returned${flipNote}, ${placeholderCount + notFoundCount} Pending/Awaiting Scan) in ${(this.lastDurationMs / 1000).toFixed(1)}s.`;
 
             this.lastStatus = {
                 ...this.lastStatus,
@@ -1337,30 +1400,98 @@ class IndiaPostPortalBot {
         return await this.setBotState(true);
     }
 
+    getDisplayBotStatus() {
+        const mins = Math.max(1, Number(this.syncIntervalMinutes || 60));
+        const intervalLabel = mins >= 60 && mins % 60 === 0
+            ? `Every ${mins / 60} ${mins === 60 ? 'Hour' : 'Hours'}`
+            : `Every ${mins} mins`;
+        const dailyLabel = formatMultiDailyLabel([this.dailyTime1Ist, this.dailyTime2Ist]);
+        return {
+            isBotEnabled: this.isBotEnabled,
+            scheduleMode: this.scheduleMode,
+            syncIntervalMinutes: mins,
+            dailyTimesLabel: dailyLabel,
+            scheduleLabel: this.scheduleMode === 'twice_daily' ? dailyLabel : intervalLabel,
+            shortTrackLabel: this.scheduleMode === 'twice_daily'
+                ? 'Tracked 2x daily'
+                : `Tracked ${intervalLabel.toLowerCase()}`
+        };
+    }
+
     async getStatus() {
         await this.ensureSettingsLoaded();
         await this.ensureIndiaPostSchema().catch(() => {});
-        if (this.isBotEnabled && this.scheduleMode === 'twice_daily' && !this.nextRunAt) {
-            this.nextRunAt = computeNextMultiDailyRunIso([this.dailyTime1Ist, this.dailyTime2Ist], Date.now()).nextRunIso;
+        if (this.isBotEnabled && !this.nextRunAt) {
+            this.nextRunAt = this.scheduleMode === 'twice_daily'
+                ? computeNextMultiDailyRunIso([this.dailyTime1Ist, this.dailyTime2Ist], Date.now()).nextRunIso
+                : new Date(Date.now() + Math.max(1, this.syncIntervalMinutes) * 60 * 1000).toISOString();
         }
+        const isDeliveredCond = `(
+            LOWER(COALESCE(status, '')) LIKE '%delivered%'
+            AND LOWER(COALESCE(status, '')) NOT LIKE '%undeliver%'
+            AND LOWER(COALESCE(status, '')) NOT LIKE '%non%deliver%'
+            AND LOWER(COALESCE(status, '')) NOT LIKE '%not deliver%'
+            AND LOWER(COALESCE(status, '')) NOT LIKE '%return%'
+            AND LOWER(COALESCE(status, '')) NOT LIKE '%rto%'
+        )`;
         const dbCounts = await pool.query(`
+            WITH all_src AS (
+                SELECT
+                    UPPER(TRIM(COALESCE(NULLIF((regexp_match(tracking_no, '\\(([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})\\)'))[1], ''), tracking_no))) AS trk,
+                    india_post_status AS status,
+                    india_post_delivery_date AS deliv_date,
+                    india_post_synced_at AS synced_at,
+                    1 AS src_prio,
+                    id AS src_ord
+                FROM orders_master
+                WHERE tracking_no ~ '[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}'
+                UNION ALL
+                SELECT
+                    UPPER(TRIM(tracking)) AS trk,
+                    delivery_status AS status,
+                    delivery_date AS deliv_date,
+                    last_sync_time AS synced_at,
+                    2 AS src_prio,
+                    sr_no AS src_ord
+                FROM main_database
+                WHERE tracking ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$'
+            ),
+            latest_state AS (
+                SELECT DISTINCT ON (trk)
+                    trk,
+                    ${isDeliveredCond} AS is_deliv,
+                    COALESCE(
+                        CASE
+                            WHEN TRIM(COALESCE(deliv_date, '')) ~ '^[0-9]{1,2} [A-Za-z]{3} [0-9]{4}$'
+                            THEN TO_DATE(TRIM(deliv_date), 'DD Mon YYYY')
+                            ELSE NULL
+                        END,
+                        (synced_at AT TIME ZONE 'Asia/Kolkata')::date
+                    ) AS eff_deliv_date
+                FROM all_src
+                WHERE trk ~ '^[A-Z]{2}[0-9]{9}[A-Z]{2}$'
+                ORDER BY trk, src_prio ASC, COALESCE(synced_at, TIMESTAMP '1970-01-01') DESC, src_ord DESC
+            )
             SELECT
-                COUNT(DISTINCT UPPER(TRIM(tracking_no))) FILTER (WHERE tracking_no ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$')::int AS total_barcodes,
-                COUNT(DISTINCT UPPER(TRIM(tracking_no))) FILTER (
-                    WHERE LOWER(COALESCE(india_post_status, '')) LIKE '%delivered%'
-                      AND LOWER(COALESCE(india_post_status, '')) NOT LIKE '%undeliver%'
-                      AND LOWER(COALESCE(india_post_status, '')) NOT LIKE '%non%deliver%'
-                )::int AS ip_delivered,
-                COUNT(DISTINCT UPPER(TRIM(tracking_no))) FILTER (
-                    WHERE tracking_no ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$'
-                      AND NOT (
-                          LOWER(COALESCE(india_post_status, '')) LIKE '%delivered%'
-                          AND LOWER(COALESCE(india_post_status, '')) NOT LIKE '%undeliver%'
-                          AND LOWER(COALESCE(india_post_status, '')) NOT LIKE '%non%deliver%'
-                      )
+                COUNT(*)::int AS total_barcodes,
+                COUNT(*) FILTER (
+                    WHERE is_deliv AND eff_deliv_date IS NOT NULL
+                      AND eff_deliv_date < ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - ${DELIVERED_RECHECK_DAYS})
+                )::int AS ip_delivered_locked,
+                COUNT(*) FILTER (
+                    WHERE is_deliv AND NOT (
+                        eff_deliv_date IS NOT NULL
+                        AND eff_deliv_date < ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - ${DELIVERED_RECHECK_DAYS})
+                    )
+                )::int AS ip_delivered_monitoring,
+                COUNT(*) FILTER (
+                    WHERE NOT (
+                        is_deliv AND eff_deliv_date IS NOT NULL
+                        AND eff_deliv_date < ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - ${DELIVERED_RECHECK_DAYS})
+                    )
                 )::int AS ip_active_pending
-            FROM orders_master
-        `).catch(() => ({ rows: [{ total_barcodes: 0, ip_delivered: 0, ip_active_pending: 0 }] }));
+            FROM latest_state
+        `).catch(() => ({ rows: [{ total_barcodes: 0, ip_delivered_locked: 0, ip_delivered_monitoring: 0, ip_active_pending: 0 }] }));
 
         const row = dbCounts.rows[0] || {};
         return {
@@ -1380,14 +1511,17 @@ class IndiaPostPortalBot {
             customerId: this.customerId,
             walletBalance: this.walletBalance,
             contractCount: this.contractCount,
+            deliveredRecheckDays: DELIVERED_RECHECK_DAYS,
             totalBarcodes: row.total_barcodes || 0,
-            deliveredCount: row.ip_delivered || 0,
+            deliveredCount: row.ip_delivered_locked || 0,
+            deliveredRecheckCount: row.ip_delivered_monitoring || 0,
             inTransitCount: row.ip_active_pending || 0
         };
     }
 }
 
 module.exports = new IndiaPostPortalBot();
+module.exports.DELIVERED_RECHECK_DAYS = DELIVERED_RECHECK_DAYS;
 module.exports.formatIndiaPostDate = formatIndiaPostDate;
 module.exports.normalizeIndiaPostJourney = normalizeIndiaPostJourney;
 module.exports._scheduleHelpers = { normalizeDailyTimeHHMM, formatMultiDailyLabel, computeNextMultiDailyRunIso };

@@ -5,9 +5,21 @@
     const latestList = Array.isArray(r.latestDelivered) ? r.latestDelivered : [];
     const totalDelivered = Number(r.totalDeliveredCount || latestList.length || 0);
     const recentDates = Array.isArray(r.recentDeliveryDates) ? r.recentDeliveryDates : [];
+    const perf = (r.performanceReport && typeof r.performanceReport === 'object')
+        ? r.performanceReport
+        : { speedSummary: { buckets: {} }, agingSummary: { buckets: {} }, states: [], hotspots: [] };
+    const spd = perf.speedSummary || { buckets: {} };
+    const spdBk = spd.buckets || {};
+    const ag = perf.agingSummary || { buckets: {} };
+    const agBk = ag.buckets || {};
+    const stList = Array.isArray(perf.states) ? perf.states : [];
+    const hsList = Array.isArray(perf.hotspots) ? perf.hotspots : [];
+    const spdDelivered = Math.max(0, Number(spd.deliveredWithDaysCount || 0));
+    const spdPct = (n) => spdDelivered > 0 ? Math.round((Number(n || 0) / spdDelivered) * 100) : 0;
     const st = (typeof botStatus !== 'undefined' && botStatus) ? botStatus : {};
     const botOn = Boolean(st.isBotEnabled);
-    const botTimes = st.dailyTimesLabel || '10:00 AM & 8:00 PM IST';
+    const botTimes = st.scheduleLabel || st.dailyTimesLabel || 'Every 1 Hour';
+    const botTrackSubLabel = st.shortTrackLabel || 'Tracked every 1 hour';
     const initCons = typeof initialConsignment !== 'undefined' && initialConsignment ? String(initialConsignment) : '';
 %>
 <!DOCTYPE html>
@@ -148,6 +160,149 @@
             --label-9: "Action";
         }
 
+        .today-orders-table {
+            --label-1: "Order No";
+            --label-2: "Consignment";
+            --label-3: "Barcode";
+            --label-4: "Customer";
+            --label-5: "India Post Status";
+            --label-6: "Avira Status";
+            --label-7: "Booked / Delivery";
+            --label-8: "Destination & Event";
+            --label-9: "Action";
+        }
+
+        .state-perf-table {
+            --label-1: "State";
+            --label-2: "Total";
+            --label-3: "Delivered";
+            --label-4: "Active";
+            --label-5: "RTO";
+            --label-6: "Delivery %";
+            --label-7: "RTO %";
+            --label-8: "Avg Days";
+            --label-9: "Action";
+        }
+
+        .hotspot-table {
+            --label-1: "Location";
+            --label-2: "Orders";
+            --label-3: "Delivered";
+            --label-4: "RTO";
+            --label-5: "Stuck";
+            --label-6: "Avg Days";
+            --label-7: "Action";
+        }
+
+        .article-table tr[hidden] {
+            display: none !important;
+        }
+
+        .article-table thead th:has(> button.sort-btn) {
+            padding: 0;
+        }
+
+        .sort-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 0.35rem;
+            width: 100%;
+            min-height: 36px;
+            padding: 0.65rem 0.75rem;
+            font: inherit;
+            color: inherit;
+            text-transform: inherit;
+            letter-spacing: inherit;
+            background: transparent;
+            border: 0;
+            cursor: pointer;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        .sort-btn:hover {
+            background: #eef2f7;
+            color: #0f172a;
+        }
+
+        .sort-btn:focus-visible {
+            outline: 2px solid #2563eb;
+            outline-offset: -2px;
+        }
+
+        .sort-arrow {
+            display: inline-block;
+            font-size: 0.68rem;
+            opacity: 0.45;
+            transition: opacity 0.15s ease;
+        }
+
+        th[aria-sort] .sort-btn {
+            color: #1d4ed8;
+            background: #eff6ff;
+        }
+
+        th[aria-sort] .sort-arrow {
+            opacity: 1;
+            color: #1d4ed8;
+        }
+
+        th[aria-sort="ascending"] .sort-arrow::before {
+            content: "\25B2";
+        }
+
+        th[aria-sort="descending"] .sort-arrow::before {
+            content: "\25BC";
+        }
+
+        th:not([aria-sort]) .sort-arrow::before {
+            content: "\21C5";
+        }
+
+        .analytics-bucket-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            justify-content: space-between;
+            width: 100%;
+            min-height: 76px;
+            padding: 0.65rem 0.75rem;
+            border-radius: 0.75rem;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            text-align: left;
+            cursor: pointer;
+            transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .analytics-bucket-btn:hover {
+            border-color: #2563eb;
+            transform: translateY(-1px);
+            box-shadow: 0 6px 14px -8px rgba(37, 99, 235, 0.35);
+        }
+
+        .analytics-bucket-btn:focus-visible {
+            outline: 2px solid #2563eb;
+            outline-offset: 2px;
+        }
+
+        .today-kpi-btn {
+            min-block-size: 44px;
+            min-inline-size: 44px;
+            transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .today-kpi-btn[data-today-scope="today_delivered"].is-active {
+            background: #d1fae5;
+            border-color: #059669;
+            box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.35);
+        }
+        .today-kpi-btn[data-today-scope="today_expected"].is-active {
+            background: #e0e7ff;
+            border-color: #4f46e5;
+            box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.35);
+        }
+
         .article-table thead {
             position: sticky;
             inset-block-start: 0;
@@ -276,7 +431,7 @@
                             onclick="triggerArticleSync(false)"
                             class="ctrl-btn bg-slate-900 hover:bg-slate-800 text-white shadow-2xs">
                         <i class="fa-solid fa-arrows-rotate text-emerald-300" aria-hidden="true"></i>
-                        <span>Sync Active (Skip Delivered)</span>
+                        <span>Sync Active + 7d Delivered</span>
                     </button>
                     <button type="button"
                             onclick="triggerArticleSync(true)"
@@ -328,20 +483,46 @@
 
             <!-- 1. KPI Summary Strip -->
             <section aria-label="Consignment Summary KPIs" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                <article class="corp-card p-4">
-                    <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Consignment Batches</span>
-                    <p id="kpiTotalConsignments" class="text-2xl font-black text-slate-900 font-mono mt-1 tabular-nums"><%= k.totalConsignments || 0 %></p>
-                    <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums"><span id="kpiUniqueBarcodes"><%= k.uniqueBarcodes || 0 %></span> unique barcodes</p>
+                <article class="corp-card p-3.5 border-slate-200 flex flex-col justify-between">
+                    <div class="flex items-center justify-between gap-1.5">
+                        <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Today's Delivery</span>
+                        <span id="kpiTodayDateLabel" class="text-[10px] font-mono font-bold text-slate-500 tabular-nums"><%= k.todayShortDateLabel || '' %></span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5 mt-1.5">
+                        <button type="button"
+                                id="btnTodayDelivered"
+                                data-today-scope="today_delivered"
+                                aria-pressed="false"
+                                aria-expanded="false"
+                                aria-controls="todayOrdersSection"
+                                class="today-kpi-btn text-left rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/80 px-2.5 py-1.5 cursor-pointer">
+                            <span class="block text-[10px] font-extrabold text-emerald-700 leading-tight">Delivered</span>
+                            <span id="kpiTodayDelivered" class="block text-xl font-black text-emerald-800 font-mono tabular-nums leading-tight mt-0.5"><%= k.todayDeliveredCount || 0 %></span>
+                            <span class="visually-hidden"> orders delivered today — click to view list</span>
+                        </button>
+                        <button type="button"
+                                id="btnTodayExpected"
+                                data-today-scope="today_expected"
+                                aria-pressed="false"
+                                aria-expanded="false"
+                                aria-controls="todayOrdersSection"
+                                class="today-kpi-btn text-left rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100/80 px-2.5 py-1.5 cursor-pointer">
+                            <span class="block text-[10px] font-extrabold text-indigo-700 leading-tight">Expected</span>
+                            <span id="kpiTodayExpected" class="block text-xl font-black text-indigo-800 font-mono tabular-nums leading-tight mt-0.5"><%= k.todayExpectedDeliveredCount || 0 %></span>
+                            <span class="visually-hidden"> orders expected to be delivered today — click to view list</span>
+                        </button>
+                    </div>
+                    <p class="text-[10px] text-slate-500 mt-1.5 font-medium">Click count for order list</p>
                 </article>
                 <article class="corp-card p-4 border-emerald-200 bg-emerald-50/40">
                     <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">Delivered</span>
                     <p id="kpiDelivered" class="text-2xl font-black text-emerald-800 font-mono mt-1 tabular-nums"><%= k.deliveredCount || 0 %></p>
-                    <p class="text-[11px] text-emerald-700 font-semibold mt-0.5 tabular-nums"><span id="kpiBotSkipped"><%= k.botSkippedBarcodes || 0 %></span> skipped by bot</p>
+                    <p class="text-[11px] text-emerald-700 font-semibold mt-0.5 tabular-nums"><span id="kpiBotSkipped"><%= k.botSkippedBarcodes || 0 %></span> skipped (7d+ delivered)</p>
                 </article>
                 <article class="corp-card p-4 border-blue-200 bg-blue-50/40">
                     <span class="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">Active Tracking</span>
                     <p id="kpiActiveBarcodes" class="text-2xl font-black text-blue-800 font-mono mt-1 tabular-nums"><%= k.botActiveTrackBarcodes || 0 %></p>
-                    <p class="text-[11px] text-blue-700 font-semibold mt-0.5">Tracked 2x daily</p>
+                    <p id="kpiActiveTrackSub" class="text-[11px] text-blue-700 font-semibold mt-0.5"><%= botTrackSubLabel %></p>
                 </article>
                 <article class="corp-card p-4">
                     <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600 block">Out For Delivery</span>
@@ -359,6 +540,33 @@
                     <p class="text-[11px] text-slate-500 mt-0.5 tabular-nums"><%= k.returnedCount || 0 %> RTO · <%= k.pendingCount || 0 %> Awaiting</p>
                 </article>
             </section>
+
+            <!-- Quick Section Jump & Live Speed / Stuck Snapshot -->
+            <nav aria-label="Report Sections" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
+                <div class="flex flex-wrap items-center gap-2">
+                    <a href="#consignmentListSection" class="ctrl-btn bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs min-h-[34px] px-3 py-1.5">
+                        <i class="fa-solid fa-boxes-stacked text-blue-600" aria-hidden="true"></i>
+                        <span>Consignments (<span id="quickConsCount"><%= consList.length %></span>)</span>
+                    </a>
+                    <a href="#deliveryAnalyticsSection" class="ctrl-btn bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-xs min-h-[34px] px-3 py-1.5">
+                        <i class="fa-solid fa-chart-line text-blue-600" aria-hidden="true"></i>
+                        <span>Speed &amp; State Report</span>
+                        <span id="quickAnalyticsSub" class="font-mono text-[11px] font-extrabold text-blue-700">(<%= stList.length %> states · Avg <%= spd.avgDeliveryDays != null ? spd.avgDeliveryDays + 'd' : '—' %>)</span>
+                    </a>
+                    <a href="#latestDeliveredSection" class="ctrl-btn bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs min-h-[34px] px-3 py-1.5">
+                        <i class="fa-solid fa-truck-ramp-box text-emerald-600" aria-hidden="true"></i>
+                        <span>Latest Delivered (<span id="quickLatestCount"><%= totalDelivered %></span>)</span>
+                    </a>
+                </div>
+                <button type="button"
+                        id="btnQuickStuck"
+                        data-analytics-scope="stuck_active"
+                        data-label="Stuck &amp; Issue Active Parcels"
+                        class="ctrl-btn <%= (ag.stuckCount || 0) > 0 ? 'bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800' : 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800' %> text-xs min-h-[34px] px-3 py-1.5">
+                    <i class="fa-solid <%= (ag.stuckCount || 0) > 0 ? 'fa-triangle-exclamation text-rose-600' : 'fa-circle-check text-emerald-600' %>" aria-hidden="true"></i>
+                    <span id="quickStuckText" class="font-mono tabular-nums"><%= ag.stuckCount || 0 %> Stuck Active</span>
+                </button>
+            </nav>
 
             <!-- 2. Consignment-Wise Master Summary View (Primary View) -->
             <section id="consignmentListSection" class="corp-card p-5 space-y-4">
@@ -454,6 +662,342 @@
                             <% } %>
                         </tbody>
                     </table>
+                </div>
+            </section>
+
+            <!-- 2b. Delivery Speed, State-Wise Performance & Stuck Parcel Analytics -->
+            <section id="deliveryAnalyticsSection" class="corp-card p-5 space-y-5 scroll-mt-24">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                        <h2 class="text-base font-black text-slate-900">Delivery Speed, State Performance &amp; Stuck Alerts</h2>
+                        <p id="analyticsSubtitle" class="text-xs text-slate-500">
+                            Booked &rarr; Delivered avg <strong class="text-slate-800"><%= spd.avgDeliveryDays != null ? spd.avgDeliveryDays + ' days' : '—' %></strong> ·
+                            Order &rarr; Booked dispatch avg <strong class="text-slate-800"><%= spd.avgDispatchDays != null ? spd.avgDispatchDays + ' days' : '—' %></strong> ·
+                            Click any speed bucket, stuck alert, state, or hotspot row to view its exact orders.
+                        </p>
+                    </div>
+                    <a id="exportStatesCsvBtn"
+                       href="/admin/api/article-report/export-csv?exportType=states"
+                       class="ctrl-btn bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 self-start lg:self-auto">
+                        <i class="fa-solid fa-file-csv text-emerald-600" aria-hidden="true"></i>
+                        <span>Export State Report CSV</span>
+                    </a>
+                </div>
+
+                <!-- Card Row: Delivery Speed Breakdown + Active Parcel Aging & Stuck Alert -->
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                    <!-- Card A: Delivery Speed Buckets -->
+                    <article class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">Delivery Speed (Booked &rarr; Delivered)</span>
+                                <div class="flex items-baseline gap-2 mt-0.5">
+                                    <strong id="spdAvgDays" class="text-2xl font-black text-slate-900 font-mono tabular-nums"><%= spd.avgDeliveryDays != null ? spd.avgDeliveryDays + 'd' : '—' %></strong>
+                                    <span id="spdRangeText" class="text-xs font-semibold text-slate-500 tabular-nums">
+                                        Range <%= spd.fastestDays != null ? spd.fastestDays : '—' %>–<%= spd.slowestDays != null ? spd.slowestDays : '—' %>d · <%= spdDelivered %> delivered
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-right">
+                                <span class="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 block">Warehouse Dispatch</span>
+                                <span id="spdDispatchAvg" class="text-sm font-black text-blue-900 font-mono tabular-nums"><%= spd.avgDispatchDays != null ? spd.avgDispatchDays + 'd avg' : '—' %></span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <button type="button"
+                                    data-analytics-scope="speed_0_3"
+                                    data-label="Fast Delivered (0-3 Days)"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-emerald-700">
+                                    <i class="fa-solid fa-bolt" aria-hidden="true"></i>
+                                    <span>0–3 Days · Fast</span>
+                                </span>
+                                <span id="spdFastCount" class="text-xl font-black text-emerald-700 font-mono tabular-nums mt-1"><%= spdBk.fast_0_3 || 0 %></span>
+                                <span id="spdFastPct" class="text-[11px] font-semibold text-slate-500 tabular-nums"><%= spdPct(spdBk.fast_0_3) %>% of delivered</span>
+                            </button>
+
+                            <button type="button"
+                                    data-analytics-scope="speed_4_5"
+                                    data-label="On-Time Delivered (4-5 Days)"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-blue-700">
+                                    <i class="fa-solid fa-check" aria-hidden="true"></i>
+                                    <span>4–5 Days · On Time</span>
+                                </span>
+                                <span id="spdNormalCount" class="text-xl font-black text-blue-700 font-mono tabular-nums mt-1"><%= spdBk.normal_4_5 || 0 %></span>
+                                <span id="spdNormalPct" class="text-[11px] font-semibold text-slate-500 tabular-nums"><%= spdPct(spdBk.normal_4_5) %>% of delivered</span>
+                            </button>
+
+                            <button type="button"
+                                    data-analytics-scope="speed_6_8"
+                                    data-label="Slow Delivered (6-8 Days)"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-amber-700">
+                                    <i class="fa-solid fa-clock" aria-hidden="true"></i>
+                                    <span>6–8 Days · Slow</span>
+                                </span>
+                                <span id="spdSlowCount" class="text-xl font-black text-amber-700 font-mono tabular-nums mt-1"><%= spdBk.slow_6_8 || 0 %></span>
+                                <span id="spdSlowPct" class="text-[11px] font-semibold text-slate-500 tabular-nums"><%= spdPct(spdBk.slow_6_8) %>% of delivered</span>
+                            </button>
+
+                            <button type="button"
+                                    data-analytics-scope="speed_9_plus"
+                                    data-label="Very Slow Delivered (9+ Days)"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-rose-700">
+                                    <i class="fa-solid fa-hourglass-end" aria-hidden="true"></i>
+                                    <span>9+ Days · Delayed</span>
+                                </span>
+                                <span id="spdVerySlowCount" class="text-xl font-black text-rose-700 font-mono tabular-nums mt-1"><%= spdBk.very_slow_9_plus || 0 %></span>
+                                <span id="spdVerySlowPct" class="text-[11px] font-semibold text-slate-500 tabular-nums"><%= spdPct(spdBk.very_slow_9_plus) %>% of delivered</span>
+                            </button>
+                        </div>
+                    </article>
+
+                    <!-- Card B: Active Parcel Aging & Stuck Alert -->
+                    <article class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">Active Parcel Aging &amp; Stuck Alert</span>
+                                <div class="flex items-baseline gap-2 mt-0.5">
+                                    <strong id="agMeasuredCount" class="text-2xl font-black text-slate-900 font-mono tabular-nums"><%= ag.activeMeasuredCount || 0 %></strong>
+                                    <span id="agSubText" class="text-xs font-semibold text-slate-500 tabular-nums">active tracked · <span id="agIssueCount"><%= ag.issueCount || 0 %></span> portal issue scans</span>
+                                </div>
+                            </div>
+                            <button type="button"
+                                    id="btnStuckActiveDrill"
+                                    data-analytics-scope="stuck_active"
+                                    data-label="Stuck &amp; Issue Active Parcels"
+                                    class="ctrl-btn <%= (ag.stuckCount || 0) > 0 ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-emerald-600 hover:bg-emerald-700 text-white' %> text-xs min-h-[38px] px-3 py-1.5">
+                                <i class="fa-solid <%= (ag.stuckCount || 0) > 0 ? 'fa-triangle-exclamation' : 'fa-shield-check' %>" aria-hidden="true"></i>
+                                <span id="agStuckBtnText" class="font-mono tabular-nums"><%= ag.stuckCount || 0 %> Stuck / Issue</span>
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button"
+                                    data-analytics-scope="aging_0_3"
+                                    data-label="Active Parcels 0-3 Days"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-blue-700">
+                                    <i class="fa-solid fa-truck-fast" aria-hidden="true"></i>
+                                    <span>0–3d · Fresh</span>
+                                </span>
+                                <span id="agFreshCount" class="text-xl font-black text-blue-700 font-mono tabular-nums mt-1"><%= agBk.fresh_0_3 || 0 %></span>
+                                <span class="text-[11px] font-semibold text-slate-500">Since booked</span>
+                            </button>
+
+                            <button type="button"
+                                    data-analytics-scope="aging_4_7"
+                                    data-label="Active Parcels 4-7 Days"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-amber-700">
+                                    <i class="fa-solid fa-eye" aria-hidden="true"></i>
+                                    <span>4–7d · Watch</span>
+                                </span>
+                                <span id="agMidCount" class="text-xl font-black text-amber-700 font-mono tabular-nums mt-1"><%= agBk.mid_4_7 || 0 %></span>
+                                <span class="text-[11px] font-semibold text-slate-500">Since booked</span>
+                            </button>
+
+                            <button type="button"
+                                    data-analytics-scope="aging_8_plus"
+                                    data-label="Active Parcels 8+ Days Delayed"
+                                    class="analytics-bucket-btn">
+                                <span class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-rose-700">
+                                    <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+                                    <span>8+d · Delayed</span>
+                                </span>
+                                <span id="agOldCount" class="text-xl font-black text-rose-700 font-mono tabular-nums mt-1"><%= agBk.aging_8_plus || 0 %></span>
+                                <span class="text-[11px] font-semibold text-slate-500">Long transit</span>
+                            </button>
+                        </div>
+                    </article>
+                </div>
+
+                <!-- Sortable State-Wise Performance Table -->
+                <div class="space-y-3 pt-1">
+                    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                        <div>
+                            <h3 class="text-sm font-black text-slate-900">
+                                State-Wise Delivery Performance
+                                <span id="stateCountBadge" class="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-50 text-blue-800 border border-blue-200 tabular-nums"><%= stList.length %> states</span>
+                            </h3>
+                            <p class="text-xs text-slate-500">Click any column heading to sort, or click a state / View button to inspect its orders.</p>
+                        </div>
+                        <search class="w-full sm:w-72">
+                            <label for="stateSearchInput" class="block text-xs font-bold text-slate-700 mb-1">Filter States</label>
+                            <input id="stateSearchInput"
+                                   type="search"
+                                   autocomplete="off"
+                                   placeholder="Gujarat, Uttar Pradesh, Bihar..."
+                                   class="w-full px-3 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[40px]">
+                        </search>
+                    </div>
+
+                    <div tabindex="0" role="region" aria-labelledby="stateTableCaption" class="article-table-wrapper">
+                        <table id="statePerfTable" class="article-table state-perf-table">
+                            <caption id="stateTableCaption" class="visually-hidden">State-Wise India Post Delivery Performance</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col" data-col-index="0" data-type="text">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>State</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="1" data-type="number" aria-sort="descending">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>Total</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="2" data-type="number">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>Delivered</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="3" data-type="number">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>Active</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="4" data-type="number">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>RTO</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="5" data-type="number">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>Delivery %</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="6" data-type="number">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>RTO %</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col" data-col-index="7" data-type="number">
+                                        <button type="button" class="sort-btn" commandfor="statePerfTable" command="--sort" aria-description="Sortable">
+                                            <span>Avg Days</span><span class="sort-arrow" aria-hidden="true"></span>
+                                        </button>
+                                    </th>
+                                    <th scope="col">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="statePerfTableBody">
+                                <% if (stList.length === 0) { %>
+                                <tr>
+                                    <td colspan="9" class="py-8 text-center text-slate-400 font-semibold">No state data available yet.</td>
+                                </tr>
+                                <% } else { %>
+                                    <% stList.forEach(function(stItem) { %>
+                                    <tr data-state-key="<%= stItem.stateKey %>" data-state-name="<%= stItem.stateName.toLowerCase() %>">
+                                        <th scope="row" data-value="<%= stItem.stateName %>">
+                                            <button type="button"
+                                                    data-analytics-scope="state"
+                                                    data-state="<%= stItem.stateKey %>"
+                                                    data-label="<%= stItem.stateName %>"
+                                                    class="text-left font-extrabold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer">
+                                                <%= stItem.stateName %>
+                                            </button>
+                                            <% if (stItem.avgDispatchDays != null) { %>
+                                            <div class="text-[10px] font-medium text-slate-400">Dispatch: <%= stItem.avgDispatchDays %>d</div>
+                                            <% } %>
+                                        </th>
+                                        <td data-value="<%= stItem.totalOrders %>" class="font-mono font-black text-slate-900 tabular-nums"><%= stItem.totalOrders %></td>
+                                        <td data-value="<%= stItem.deliveredCount %>" class="font-mono font-bold text-emerald-700 tabular-nums"><%= stItem.deliveredCount %></td>
+                                        <td data-value="<%= stItem.activeCount %>" class="font-mono font-bold text-blue-700 tabular-nums">
+                                            <div><%= stItem.activeCount %></div>
+                                            <% if (stItem.stuckCount > 0) { %>
+                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold"><%= stItem.stuckCount %> stuck</span>
+                                            <% } %>
+                                        </td>
+                                        <td data-value="<%= stItem.returnedCount %>" class="font-mono font-bold <%= stItem.returnedCount > 0 ? 'text-rose-700' : 'text-slate-400' %> tabular-nums"><%= stItem.returnedCount %></td>
+                                        <td data-value="<%= stItem.deliveryPct %>" class="font-mono font-extrabold tabular-nums">
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] border <%= stItem.deliveryPct >= 80 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : (stItem.deliveryPct >= 50 ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-amber-50 text-amber-800 border-amber-200') %>"><%= stItem.deliveryPct %>%</span>
+                                        </td>
+                                        <td data-value="<%= stItem.rtoPct %>" class="font-mono font-bold <%= stItem.rtoPct >= 10 ? 'text-rose-700' : 'text-slate-600' %> tabular-nums"><%= stItem.rtoPct %>%</td>
+                                        <td data-value="<%= stItem.avgDeliveryDays != null ? stItem.avgDeliveryDays : '' %>" class="font-mono font-bold text-slate-800 tabular-nums">
+                                            <% if (stItem.avgDeliveryDays != null) { %>
+                                                <div><%= stItem.avgDeliveryDays %>d</div>
+                                                <div class="text-[10px] font-normal text-slate-400"><%= stItem.minDeliveryDays %>–<%= stItem.maxDeliveryDays %>d</div>
+                                            <% } else { %>
+                                                <span class="text-slate-400">—</span>
+                                            <% } %>
+                                        </td>
+                                        <td>
+                                            <button type="button"
+                                                    data-analytics-scope="state"
+                                                    data-state="<%= stItem.stateKey %>"
+                                                    data-label="<%= stItem.stateName %>"
+                                                    aria-label="Inspect <%= stItem.stateName %> orders"
+                                                    class="px-3 py-1.5 min-h-[32px] rounded-lg bg-slate-900 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">
+                                                View (<%= stItem.totalOrders %>)
+                                            </button>
+                                        </td>
+                                    </tr>
+                                    <% }); %>
+                                <% } %>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Top Slowest Cities / Pincode Hotspots -->
+                <div id="hotspotPanel" class="space-y-3 pt-1">
+                    <div>
+                        <h3 class="text-sm font-black text-slate-900">
+                            Slowest Cities &amp; Pincode Hotspots
+                            <span id="hotspotCountBadge" class="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-50 text-rose-800 border border-rose-200 tabular-nums"><%= hsList.length %></span>
+                        </h3>
+                        <p class="text-xs text-slate-500">Top destination areas with RTO returns, stuck parcels, or &ge;8 days average delivery time.</p>
+                    </div>
+
+                    <div tabindex="0" role="region" aria-labelledby="hotspotTableCaption" class="article-table-wrapper">
+                        <table id="hotspotTable" class="article-table hotspot-table">
+                            <caption id="hotspotTableCaption" class="visually-hidden">Slowest Cities and Pincode Problem Hotspots</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">City / Pincode &amp; State</th>
+                                    <th scope="col">Orders</th>
+                                    <th scope="col">Delivered</th>
+                                    <th scope="col">RTO</th>
+                                    <th scope="col">Stuck</th>
+                                    <th scope="col">Avg Days</th>
+                                    <th scope="col">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="hotspotTableBody">
+                                <% if (hsList.length === 0) { %>
+                                <tr>
+                                    <td colspan="7" class="py-8 text-center text-slate-400 font-semibold">No slow or problem hotspots detected right now.</td>
+                                </tr>
+                                <% } else { %>
+                                    <% hsList.forEach(function(h) { %>
+                                    <tr>
+                                        <th scope="row">
+                                            <div class="font-extrabold text-slate-900"><%= h.city ? h.city : 'Pincode' %> · <span class="font-mono text-blue-700"><%= h.pincode %></span></div>
+                                            <div class="text-[10px] font-medium text-slate-500"><%= h.stateName %><%= h.issueSummary ? ' · ' + h.issueSummary : '' %></div>
+                                        </th>
+                                        <td class="font-mono font-black text-slate-900 tabular-nums"><%= h.totalOrders %></td>
+                                        <td class="font-mono font-bold text-emerald-700 tabular-nums"><%= h.deliveredCount %></td>
+                                        <td class="font-mono font-bold <%= h.returnedCount > 0 ? 'text-rose-700' : 'text-slate-400' %> tabular-nums"><%= h.returnedCount %></td>
+                                        <td class="font-mono font-bold <%= h.stuckCount > 0 ? 'text-amber-700' : 'text-slate-400' %> tabular-nums"><%= h.stuckCount %></td>
+                                        <td class="font-mono font-bold <%= h.avgDeliveryDays != null && h.avgDeliveryDays >= 8 ? 'text-rose-700' : 'text-slate-700' %> tabular-nums"><%= h.avgDeliveryDays != null ? h.avgDeliveryDays + 'd' : '—' %></td>
+                                        <td>
+                                            <button type="button"
+                                                    data-analytics-scope="hotspot"
+                                                    data-hotspot="<%= h.hotspotKey %>"
+                                                    data-label="<%= h.city ? (h.city + ' (' + h.pincode + ')') : h.pincode %>"
+                                                    class="px-3 py-1.5 min-h-[32px] rounded-lg bg-slate-900 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">
+                                                Inspect (<%= h.totalOrders %>)
+                                            </button>
+                                        </td>
+                                    </tr>
+                                    <% }); %>
+                                <% } %>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </section>
 
@@ -608,6 +1152,70 @@
                 </div>
             </section>
 
+            <!-- 3b. Unified Orders Drill-Down (Today Delivery / Speed / Aging / Stuck / State / Hotspot) -->
+            <section id="todayOrdersSection" class="hidden corp-card p-5 space-y-4 scroll-mt-24">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div class="flex items-center gap-3">
+                        <button type="button"
+                                id="btnCloseTodayDrilldown"
+                                class="ctrl-btn bg-slate-100 hover:bg-slate-200 text-slate-800 px-3">
+                            <i class="fa-solid fa-arrow-left text-xs" aria-hidden="true"></i>
+                            <span id="btnCloseDrillLabel">Back to Consignments</span>
+                        </button>
+                        <div>
+                            <h2 id="todayOrdersHeading" tabindex="-1" class="text-base font-black text-slate-900">Today's Delivery Orders</h2>
+                            <p id="todayOrdersSubtext" class="text-xs text-slate-500">Loading orders...</p>
+                        </div>
+                    </div>
+                    <a id="todayOrdersCsvBtn"
+                       href="/admin/api/article-report/export-csv?scope=today_delivered"
+                       class="ctrl-btn bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 self-start lg:self-auto">
+                        <i class="fa-solid fa-file-csv text-emerald-600" aria-hidden="true"></i>
+                        <span>Export CSV</span>
+                    </a>
+                </div>
+
+                <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                    <div id="todayStatusFilterGroup" class="flex flex-wrap gap-1.5" role="group" aria-label="Order Status Filter">
+                        <button type="button" data-today-status="all" class="filter-pill is-active">All Expected</button>
+                        <button type="button" data-today-status="out_for_delivery" class="filter-pill">Out for Delivery</button>
+                        <button type="button" data-today-status="delivered" class="filter-pill">Delivered Today</button>
+                    </div>
+                    <search class="w-full lg:w-72">
+                        <label for="todaySearchInput" class="block text-xs font-bold text-slate-700 mb-1">Filter Matching Orders</label>
+                        <input id="todaySearchInput"
+                               type="search"
+                               autocomplete="off"
+                               placeholder="ORD-001697 / CG2455... / Name / State"
+                               class="w-full px-3 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl min-h-[40px]">
+                    </search>
+                </div>
+
+                <div tabindex="0" role="region" aria-labelledby="todayTableCaption" class="article-table-wrapper">
+                    <table class="article-table today-orders-table">
+                        <caption id="todayTableCaption" class="visually-hidden">Today's Delivered and Expected Delivered Orders</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Order No</th>
+                                <th scope="col">Consignment</th>
+                                <th scope="col">Barcode</th>
+                                <th scope="col">Customer</th>
+                                <th scope="col">India Post Status</th>
+                                <th scope="col">Avira Status</th>
+                                <th scope="col">Booked / Delivery</th>
+                                <th scope="col">Destination &amp; Latest Event</th>
+                                <th scope="col">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="todayOrdersTableBody">
+                            <tr>
+                                <td colspan="9" class="py-10 text-center text-slate-400 font-semibold">Select a count above to view today's orders.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
             <!-- 4. On-Demand Consignment Parcel Drill-Down (Loads ONLY selected batch parcels via API) -->
             <section id="consignmentDetailSection" class="hidden corp-card p-5 space-y-4">
                 <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -697,11 +1305,19 @@
         (function initConsignmentReport() {
             let currentConsignments = <%- JSON.stringify(consList) %>;
             let currentLatestDelivered = <%- JSON.stringify(latestList) %>;
+            let currentPerformance = <%- JSON.stringify(perf) %>;
+            let latestKpis = <%- JSON.stringify(k) %>;
             let activeLatestDate = '';
             let activeConsKey = <%- JSON.stringify(initCons) %>;
+            let activeTodayScope = '';
+            let activeDrillSpec = null;
+            let currentTodayStatus = 'all';
+            let currentTodayArticles = [];
+            let lastTodayTriggerEl = null;
             let currentArticles = [];
             let currentDrillStatus = 'all';
             let activeSse = null;
+            const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
             const istFmt = new Intl.DateTimeFormat('en-IN', {
                 timeZone: 'Asia/Kolkata',
@@ -927,8 +1543,10 @@
                 tbody.innerHTML = rows.map((item, idx) => {
                     const stCls = getStatusBadgeClass(item.status_key);
                     const botRule = item.skipped_by_bot
-                        ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><i class="fa-solid fa-check" aria-hidden="true"></i><span>Delivered · Skip</span></span>'
-                        : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>Auto Track</span></span>';
+                        ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"><i class="fa-solid fa-check" aria-hidden="true"></i><span>Delivered 7d+ · Skip</span></span>'
+                        : (item.is_delivered
+                            ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>7d Monitor · Track</span></span>'
+                            : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200"><i class="fa-solid fa-rotate" aria-hidden="true"></i><span>Auto Track</span></span>');
                     return `
                         <tr>
                             <th scope="row" class="font-mono text-slate-900">
@@ -984,16 +1602,529 @@
                 }).join('');
             }
 
+            function updateTodayCardState() {
+                const delBtn = document.getElementById('btnTodayDelivered');
+                const expBtn = document.getElementById('btnTodayExpected');
+                const isDel = activeTodayScope === 'today_delivered';
+                const isExp = activeTodayScope === 'today_expected';
+                if (delBtn) {
+                    delBtn.classList.toggle('is-active', isDel);
+                    delBtn.setAttribute('aria-pressed', String(isDel));
+                    delBtn.setAttribute('aria-expanded', String(isDel));
+                }
+                if (expBtn) {
+                    expBtn.classList.toggle('is-active', isExp);
+                    expBtn.setAttribute('aria-pressed', String(isExp));
+                    expBtn.setAttribute('aria-expanded', String(isExp));
+                }
+            }
+
+            function syncTodayFilterPills(k) {
+                const group = document.getElementById('todayStatusFilterGroup');
+                if (!group) return;
+                const scope = activeDrillSpec?.scope || activeTodayScope || '';
+                if (scope === 'today_expected') {
+                    group.classList.remove('hidden');
+                    const stats = k || latestKpis || {};
+                    const allCnt = Number(stats.todayExpectedDeliveredCount ?? 0);
+                    const ofdCnt = Number(stats.todayExpectedPendingOfdCount ?? stats.outForDeliveryCount ?? 0);
+                    const delCnt = Number(stats.todayDeliveredCount ?? 0);
+                    group.innerHTML = [
+                        { key: 'all', label: `All Expected (${allCnt})` },
+                        { key: 'out_for_delivery', label: `Out for Delivery (${ofdCnt})` },
+                        { key: 'delivered', label: `Delivered Today (${delCnt})` }
+                    ].map((p) => `<button type="button" data-today-status="${p.key}" class="filter-pill${currentTodayStatus === p.key ? ' is-active' : ''}">${p.label}</button>`).join('');
+                } else if (scope === 'state' || scope === 'hotspot') {
+                    group.classList.remove('hidden');
+                    group.innerHTML = [
+                        { key: 'all', label: 'All Orders' },
+                        { key: 'delivered', label: 'Delivered' },
+                        { key: 'state_active', label: 'Active Transit' },
+                        { key: 'out_for_delivery', label: 'Out for Delivery' },
+                        { key: 'returned', label: 'RTO' },
+                        { key: 'pending', label: 'Pending' }
+                    ].map((p) => `<button type="button" data-today-status="${p.key}" class="filter-pill${currentTodayStatus === p.key ? ' is-active' : ''}">${p.label}</button>`).join('');
+                } else {
+                    group.classList.add('hidden');
+                }
+            }
+
+            function renderTodayOrdersRows(rows) {
+                const tbody = document.getElementById('todayOrdersTableBody');
+                if (!tbody) return;
+                if (!rows || rows.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-400 font-semibold">No matching orders found.</td></tr>';
+                    return;
+                }
+                const scope = activeDrillSpec?.scope || activeTodayScope || '';
+                const isTodayMode = scope === 'today_delivered' || scope === 'today_expected';
+                tbody.innerHTML = rows.map((item, idx) => {
+                    const stCls = getStatusBadgeClass(item.status_key);
+                    const avgDeliv = item.avg_status === 'DELIVERED';
+                    let statusTimingLine = '';
+                    if (item.is_delivered) {
+                        const transitChip = item.transit_days != null
+                            ? `<div class="text-[10px] font-bold text-slate-500">${item.transit_days}d transit</div>`
+                            : '';
+                        statusTimingLine = `<div class="font-bold text-emerald-700"><span class="text-slate-400 font-normal">D:</span> ${escapeHtml(item.delivery_date || 'Delivered')}</div>${transitChip}`;
+                    } else if (isTodayMode || item.is_today_expected) {
+                        statusTimingLine = `<div class="font-bold text-indigo-700"><span class="text-slate-400 font-normal">E:</span> Expected Today</div>`;
+                    } else if (item.is_stuck) {
+                        statusTimingLine = `<div class="font-bold text-rose-700">Age: ${item.booked_age_days != null ? item.booked_age_days + 'd' : '—'} · Stuck${item.idle_days != null ? ' (' + item.idle_days + 'd idle)' : ''}</div>`;
+                    } else if (item.booked_age_days != null) {
+                        statusTimingLine = `<div class="font-bold text-amber-700">Age: ${item.booked_age_days}d active</div>`;
+                    } else {
+                        statusTimingLine = `<div class="text-slate-400">Pending scan</div>`;
+                    }
+                    const locMeta = [item.city, item.state].filter(Boolean).join(', ');
+                    return `
+                        <tr>
+                            <th scope="row" class="font-mono text-slate-900">
+                                <div>${escapeHtml(item.order_no)}</div>
+                                <div class="text-[10px] font-medium text-slate-400">${escapeHtml(item.order_date || '—')}</div>
+                            </th>
+                            <td>
+                                <button type="button"
+                                        data-action="open-consignment"
+                                        data-consignment-key="${escapeHtml(item.consignment_key)}"
+                                        aria-label="Open consignment ${escapeHtml(item.consignment_no)} for ${escapeHtml(item.order_no)}"
+                                        class="px-2 py-1 min-h-[28px] rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-mono text-[11px] font-extrabold cursor-pointer">
+                                    ${escapeHtml(item.consignment_no)}
+                                </button>
+                            </td>
+                            <td class="font-mono font-bold text-blue-700">
+                                <div>${escapeHtml(item.barcode)}</div>
+                                ${item.with_order_no ? `<span class="text-[10px] text-slate-500 font-normal">WITH ${escapeHtml(item.with_order_no)}</span>` : ''}
+                            </td>
+                            <td>
+                                <div class="font-bold text-slate-900 max-w-[165px] truncate">${escapeHtml(item.name)}</div>
+                                <div class="text-[10px] text-slate-500 font-mono">${escapeHtml(item.mobile || item.member_id)}</div>
+                            </td>
+                            <td>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${stCls}">
+                                    ${escapeHtml(item.status_label)}
+                                </span>
+                            </td>
+                            <td>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold border ${avgDeliv ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}">
+                                    ${escapeHtml(item.avg_status)}
+                                </span>
+                            </td>
+                            <td class="font-mono text-[11px] tabular-nums">
+                                <div><span class="text-slate-400">B:</span> ${escapeHtml(item.booked_date || '—')}</div>
+                                ${statusTimingLine}
+                            </td>
+                            <td class="max-w-[230px]">
+                                <div class="font-bold text-slate-800 truncate">${escapeHtml(locMeta || item.destination || '—')}</div>
+                                <div class="text-[10px] text-slate-500 truncate">${escapeHtml(item.latest_event || 'No portal scan yet')}</div>
+                            </td>
+                            <td>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button"
+                                            data-action="retrack"
+                                            data-barcode="${escapeHtml(item.barcode)}"
+                                            aria-label="Live track ${escapeHtml(item.barcode)} for ${escapeHtml(item.order_no)}"
+                                            class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-800 text-[11px] font-bold cursor-pointer">
+                                        Track
+                                    </button>
+                                    <button type="button"
+                                            data-action="detail"
+                                            data-idx="${idx}"
+                                            class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer"
+                                            aria-label="Inspect details for ${escapeHtml(item.order_no)}">
+                                        <i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            async function loadDrillOrders(spec, forceRefresh = false) {
+                if (!spec || !spec.scope) return;
+                activeDrillSpec = spec;
+                activeTodayScope = (spec.scope === 'today_delivered' || spec.scope === 'today_expected') ? spec.scope : '';
+                const search = document.getElementById('todaySearchInput')?.value || '';
+                const statusParam = (spec.scope === 'today_expected' || spec.scope === 'state' || spec.scope === 'hotspot')
+                    ? currentTodayStatus
+                    : 'all';
+                const baseParams = {
+                    scope: spec.scope,
+                    status: statusParam,
+                    search
+                };
+                if (spec.state) baseParams.state = spec.state;
+                if (spec.hotspot) baseParams.hotspot = spec.hotspot;
+
+                const qs = new URLSearchParams({
+                    ...baseParams,
+                    ...(forceRefresh ? { refresh: '1' } : {})
+                });
+                const csvQs = new URLSearchParams(baseParams);
+                const csvBtn = document.getElementById('todayOrdersCsvBtn');
+                if (csvBtn) {
+                    csvBtn.href = `/admin/api/article-report/export-csv?${csvQs.toString()}`;
+                }
+
+                const tbody = document.getElementById('todayOrdersTableBody');
+                if (tbody) {
+                    tbody.innerHTML = '<tr><td colspan="9" class="py-10 text-center text-slate-500 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-2" aria-hidden="true"></i>Loading matching orders...</td></tr>';
+                }
+
+                const res = await fetch(`/admin/api/article-report?${qs.toString()}`);
+                const data = await res.json();
+                if (!data.success) return;
+
+                currentTodayArticles = data.articles || [];
+                if (data.consignments) currentConsignments = data.consignments;
+                if (data.performanceReport) {
+                    currentPerformance = data.performanceReport;
+                    renderPerformanceAnalytics(currentPerformance);
+                }
+                if (data.kpis) updateKpis(data.kpis);
+
+                const k = data.kpis || latestKpis || {};
+                const dateText = k.todayDateLabel || '';
+                const heading = document.getElementById('todayOrdersHeading');
+                const subtext = document.getElementById('todayOrdersSubtext');
+                if (spec.scope === 'today_delivered') {
+                    if (heading) heading.textContent = `Today's Delivered Orders${dateText ? ' · ' + dateText : ''}`;
+                    if (subtext) subtext.textContent = `${currentTodayArticles.length} order(s) delivered today (${k.todayDeliveredCount ?? currentTodayArticles.length} total today)`;
+                } else if (spec.scope === 'today_expected') {
+                    if (heading) heading.textContent = `Today's Expected Delivered Orders${dateText ? ' · ' + dateText : ''}`;
+                    if (subtext) {
+                        const ofdCnt = Number(k.todayExpectedPendingOfdCount ?? k.outForDeliveryCount ?? 0);
+                        const delCnt = Number(k.todayDeliveredCount ?? 0);
+                        subtext.textContent = `Showing ${currentTodayArticles.length} order(s) · ${ofdCnt} Out for Delivery + ${delCnt} Delivered Today`;
+                    }
+                } else {
+                    const title = spec.label || 'Delivery Analytics Orders';
+                    if (heading) heading.textContent = spec.scope === 'state' ? `${title} · State Orders` : title;
+                    if (subtext) subtext.textContent = `Showing ${currentTodayArticles.length} matching order(s) · Sorted by priority / latest`;
+                }
+                syncTodayFilterPills(k);
+                renderTodayOrdersRows(currentTodayArticles);
+                announce(`Loaded ${currentTodayArticles.length} matching orders.`);
+            }
+
+            async function loadTodayOrders(scope, forceRefresh = false) {
+                return loadDrillOrders({ kind: 'today', scope }, forceRefresh);
+            }
+
+            function openDrilldownSpec(spec, triggerEl) {
+                activeConsKey = '';
+                activeDrillSpec = spec;
+                activeTodayScope = (spec.scope === 'today_delivered' || spec.scope === 'today_expected') ? spec.scope : '';
+                currentTodayStatus = 'all';
+                lastTodayTriggerEl = triggerEl || document.querySelector(`[data-today-scope="${spec.scope}"]`);
+                const srch = document.getElementById('todaySearchInput');
+                if (srch) srch.value = '';
+                const backLbl = document.getElementById('btnCloseDrillLabel');
+                if (backLbl) {
+                    backLbl.textContent = spec.kind === 'analytics' ? 'Back to Speed & State Report' : 'Back to Consignments';
+                }
+
+                document.getElementById('consignmentListSection')?.classList.add('hidden');
+                document.getElementById('deliveryAnalyticsSection')?.classList.add('hidden');
+                document.getElementById('latestDeliveredSection')?.classList.add('hidden');
+                document.getElementById('consignmentDetailSection')?.classList.add('hidden');
+                document.getElementById('todayOrdersSection')?.classList.remove('hidden');
+
+                updateTodayCardState();
+                syncTodayFilterPills(latestKpis);
+                document.getElementById('todayOrdersHeading')?.focus();
+                loadDrillOrders(spec, false);
+            }
+
+            function openTodayOrdersDrilldown(scope, triggerEl) {
+                openDrilldownSpec({ kind: 'today', scope }, triggerEl);
+            }
+
+            function openAnalyticsDrilldown(scope, extra = {}, triggerEl = null) {
+                openDrilldownSpec({
+                    kind: 'analytics',
+                    scope,
+                    state: extra.state || '',
+                    hotspot: extra.hotspot || '',
+                    label: extra.label || ''
+                }, triggerEl);
+            }
+
+            function closeTodayOrdersDrilldown() {
+                activeTodayScope = '';
+                activeDrillSpec = null;
+                updateTodayCardState();
+                document.getElementById('todayOrdersSection')?.classList.add('hidden');
+                document.getElementById('consignmentListSection')?.classList.remove('hidden');
+                document.getElementById('deliveryAnalyticsSection')?.classList.remove('hidden');
+                document.getElementById('latestDeliveredSection')?.classList.remove('hidden');
+                const q = (document.getElementById('consSearchInput')?.value || '').trim().toLowerCase();
+                const filtered = q
+                    ? currentConsignments.filter((cn) => `${cn.consignment_no} ${cn.title} ${cn.dispatch_date}`.toLowerCase().includes(q))
+                    : currentConsignments;
+                renderConsignmentRows(filtered);
+                if (lastTodayTriggerEl && typeof lastTodayTriggerEl.focus === 'function') {
+                    lastTodayTriggerEl.focus();
+                }
+            }
+
+            document.getElementById('btnTodayDelivered')?.addEventListener('click', function() {
+                openTodayOrdersDrilldown('today_delivered', this);
+            });
+            document.getElementById('btnTodayExpected')?.addEventListener('click', function() {
+                openTodayOrdersDrilldown('today_expected', this);
+            });
+            document.getElementById('btnCloseTodayDrilldown')?.addEventListener('click', closeTodayOrdersDrilldown);
+
+            document.getElementById('deliveryAnalyticsSection')?.addEventListener('click', function(e) {
+                const btn = e.target.closest('button[data-analytics-scope]');
+                if (!btn) return;
+                openAnalyticsDrilldown(btn.getAttribute('data-analytics-scope'), {
+                    state: btn.getAttribute('data-state') || '',
+                    hotspot: btn.getAttribute('data-hotspot') || '',
+                    label: btn.getAttribute('data-label') || ''
+                }, btn);
+            });
+            document.getElementById('btnQuickStuck')?.addEventListener('click', function() {
+                openAnalyticsDrilldown('stuck_active', { label: this.getAttribute('data-label') || 'Stuck & Issue Active Parcels' }, this);
+            });
+
+            document.getElementById('todayStatusFilterGroup')?.addEventListener('click', function(e) {
+                const btn = e.target.closest('button[data-today-status]');
+                if (!btn) return;
+                currentTodayStatus = btn.getAttribute('data-today-status') || 'all';
+                syncTodayFilterPills(latestKpis);
+                if (activeDrillSpec) loadDrillOrders(activeDrillSpec, false);
+            });
+
+            let todaySearchTimer = null;
+            document.getElementById('todaySearchInput')?.addEventListener('input', function() {
+                clearTimeout(todaySearchTimer);
+                todaySearchTimer = setTimeout(() => {
+                    if (activeDrillSpec) loadDrillOrders(activeDrillSpec, false);
+                }, 180);
+            });
+
+            document.getElementById('todayOrdersTableBody')?.addEventListener('click', function(e) {
+                const btn = e.target.closest('button[data-action]');
+                if (!btn) return;
+                const action = btn.getAttribute('data-action');
+                if (action === 'open-consignment') {
+                    const key = btn.getAttribute('data-consignment-key');
+                    if (key) window.openConsignmentDrilldown(key);
+                } else if (action === 'retrack') {
+                    const barcode = btn.getAttribute('data-barcode');
+                    if (barcode) window.retrackSingleArticle(barcode, btn);
+                } else if (action === 'detail') {
+                    const idx = btn.getAttribute('data-idx');
+                    if (idx !== null) window.openArticleDetail(idx, 'today');
+                }
+            });
+
+            function applyStateSearchFilter() {
+                const q = (document.getElementById('stateSearchInput')?.value || '').trim().toLowerCase();
+                const tbody = document.getElementById('statePerfTableBody');
+                if (!tbody) return;
+                const rows = tbody.querySelectorAll('tr[data-state-key]');
+                let visibleCount = 0;
+                rows.forEach((tr) => {
+                    const matched = !q || (tr.dataset.stateName || '').includes(q);
+                    tr.hidden = !matched;
+                    if (matched) visibleCount++;
+                });
+                const badge = document.getElementById('stateCountBadge');
+                if (badge) {
+                    badge.textContent = q ? `${visibleCount} / ${rows.length} states` : `${rows.length} states`;
+                }
+            }
+
+            function sortStateTableByTh(th, forcedDir = null, silent = false) {
+                const table = document.getElementById('statePerfTable');
+                const tbody = document.getElementById('statePerfTableBody');
+                if (!table || !tbody || !th) return;
+                const colIdx = Number(th.dataset.colIndex);
+                const colType = th.dataset.type || 'text';
+                const currentDir = th.getAttribute('aria-sort');
+                const nextDir = forcedDir || (currentDir === 'ascending' ? 'descending' : 'ascending');
+                const dirMult = nextDir === 'ascending' ? 1 : -1;
+
+                table.querySelectorAll('thead th[aria-sort]').forEach((h) => h.removeAttribute('aria-sort'));
+                th.setAttribute('aria-sort', nextDir);
+
+                const rows = Array.from(tbody.querySelectorAll('tr[data-state-key]'));
+                rows.sort((a, b) => {
+                    const cellA = a.children[colIdx];
+                    const cellB = b.children[colIdx];
+                    const rawA = cellA?.dataset.value ?? cellA?.textContent?.trim() ?? '';
+                    const rawB = cellB?.dataset.value ?? cellB?.textContent?.trim() ?? '';
+                    if (colType === 'number') {
+                        const aEmpty = rawA === '' || rawA === 'null' || Number.isNaN(Number(rawA));
+                        const bEmpty = rawB === '' || rawB === 'null' || Number.isNaN(Number(rawB));
+                        if (aEmpty && bEmpty) return 0;
+                        if (aEmpty) return 1;
+                        if (bEmpty) return -1;
+                        return (Number(rawA) - Number(rawB)) * dirMult;
+                    }
+                    return textCollator.compare(rawA, rawB) * dirMult;
+                });
+
+                const canMove = typeof tbody.moveBefore === 'function';
+                rows.forEach((row) => {
+                    if (canMove) {
+                        try { tbody.moveBefore(row, null); } catch (_) { tbody.appendChild(row); }
+                    } else {
+                        tbody.appendChild(row);
+                    }
+                });
+
+                if (!silent) {
+                    const colLabel = th.querySelector('.sort-btn > span:first-child')?.textContent?.trim() || 'column';
+                    announce(`Sorted state table by ${colLabel}, ${nextDir}.`);
+                }
+            }
+
+            const statePerfTable = document.getElementById('statePerfTable');
+            if (statePerfTable) {
+                statePerfTable.addEventListener('command', (e) => {
+                    if (e.command !== '--sort') return;
+                    const th = e.source?.closest('th[data-col-index]');
+                    if (th) sortStateTableByTh(th);
+                });
+                if (!('commandForElement' in HTMLButtonElement.prototype)) {
+                    statePerfTable.querySelectorAll('thead button[command="--sort"]').forEach((btn) => {
+                        btn.addEventListener('click', () => {
+                            const th = btn.closest('th[data-col-index]');
+                            if (th) sortStateTableByTh(th);
+                        });
+                    });
+                }
+            }
+            document.getElementById('stateSearchInput')?.addEventListener('input', applyStateSearchFilter);
+
+            function renderPerformanceAnalytics(perf) {
+                if (!perf) return;
+                const spd = perf.speedSummary || { buckets: {} };
+                const sb = spd.buckets || {};
+                const ag = perf.agingSummary || { buckets: {} };
+                const ab = ag.buckets || {};
+                const states = Array.isArray(perf.states) ? perf.states : [];
+                const hotspots = Array.isArray(perf.hotspots) ? perf.hotspots : [];
+                const totalSpd = Math.max(0, Number(spd.deliveredWithDaysCount || 0));
+                const pctOf = (n) => totalSpd > 0 ? Math.round((Number(n || 0) / totalSpd) * 100) : 0;
+
+                const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+                setTxt('spdAvgDays', spd.avgDeliveryDays != null ? `${spd.avgDeliveryDays}d` : '—');
+                setTxt('spdRangeText', `Range ${spd.fastestDays != null ? spd.fastestDays : '—'}–${spd.slowestDays != null ? spd.slowestDays : '—'}d · ${totalSpd} delivered`);
+                setTxt('spdDispatchAvg', spd.avgDispatchDays != null ? `${spd.avgDispatchDays}d avg` : '—');
+                setTxt('spdFastCount', sb.fast_0_3 || 0);
+                setTxt('spdFastPct', `${pctOf(sb.fast_0_3)}% of delivered`);
+                setTxt('spdNormalCount', sb.normal_4_5 || 0);
+                setTxt('spdNormalPct', `${pctOf(sb.normal_4_5)}% of delivered`);
+                setTxt('spdSlowCount', sb.slow_6_8 || 0);
+                setTxt('spdSlowPct', `${pctOf(sb.slow_6_8)}% of delivered`);
+                setTxt('spdVerySlowCount', sb.very_slow_9_plus || 0);
+                setTxt('spdVerySlowPct', `${pctOf(sb.very_slow_9_plus)}% of delivered`);
+
+                setTxt('agMeasuredCount', ag.activeMeasuredCount || 0);
+                setTxt('agIssueCount', ag.issueCount || 0);
+                setTxt('agStuckBtnText', `${ag.stuckCount || 0} Stuck / Issue`);
+                setTxt('agFreshCount', ab.fresh_0_3 || 0);
+                setTxt('agMidCount', ab.mid_4_7 || 0);
+                setTxt('agOldCount', ab.aging_8_plus || 0);
+
+                setTxt('quickAnalyticsSub', `(${states.length} states · Avg ${spd.avgDeliveryDays != null ? spd.avgDeliveryDays + 'd' : '—'})`);
+                setTxt('quickStuckText', `${ag.stuckCount || 0} Stuck Active`);
+                const qStuckBtn = document.getElementById('btnQuickStuck');
+                if (qStuckBtn) {
+                    const hasStuck = (ag.stuckCount || 0) > 0;
+                    qStuckBtn.className = `ctrl-btn ${hasStuck ? 'bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800' : 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800'} text-xs min-h-[34px] px-3 py-1.5`;
+                }
+
+                const stBody = document.getElementById('statePerfTableBody');
+                if (stBody) {
+                    if (states.length === 0) {
+                        stBody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 font-semibold">No state data available yet.</td></tr>';
+                    } else {
+                        stBody.innerHTML = states.map((s) => {
+                            const pctBadge = s.deliveryPct >= 80 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : (s.deliveryPct >= 50 ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-amber-50 text-amber-800 border-amber-200');
+                            return `
+                                <tr data-state-key="${escapeHtml(s.stateKey)}" data-state-name="${escapeHtml(s.stateName.toLowerCase())}">
+                                    <th scope="row" data-value="${escapeHtml(s.stateName)}">
+                                        <button type="button" data-analytics-scope="state" data-state="${escapeHtml(s.stateKey)}" data-label="${escapeHtml(s.stateName)}" class="text-left font-extrabold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer">${escapeHtml(s.stateName)}</button>
+                                        ${s.avgDispatchDays != null ? `<div class="text-[10px] font-medium text-slate-400">Dispatch: ${s.avgDispatchDays}d</div>` : ''}
+                                    </th>
+                                    <td data-value="${s.totalOrders}" class="font-mono font-black text-slate-900 tabular-nums">${s.totalOrders}</td>
+                                    <td data-value="${s.deliveredCount}" class="font-mono font-bold text-emerald-700 tabular-nums">${s.deliveredCount}</td>
+                                    <td data-value="${s.activeCount}" class="font-mono font-bold text-blue-700 tabular-nums">
+                                        <div>${s.activeCount}</div>
+                                        ${s.stuckCount > 0 ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold">${s.stuckCount} stuck</span>` : ''}
+                                    </td>
+                                    <td data-value="${s.returnedCount}" class="font-mono font-bold ${s.returnedCount > 0 ? 'text-rose-700' : 'text-slate-400'} tabular-nums">${s.returnedCount}</td>
+                                    <td data-value="${s.deliveryPct}" class="font-mono font-extrabold tabular-nums"><span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] border ${pctBadge}">${s.deliveryPct}%</span></td>
+                                    <td data-value="${s.rtoPct}" class="font-mono font-bold ${s.rtoPct >= 10 ? 'text-rose-700' : 'text-slate-600'} tabular-nums">${s.rtoPct}%</td>
+                                    <td data-value="${s.avgDeliveryDays != null ? s.avgDeliveryDays : ''}" class="font-mono font-bold text-slate-800 tabular-nums">
+                                        ${s.avgDeliveryDays != null ? `<div>${s.avgDeliveryDays}d</div><div class="text-[10px] font-normal text-slate-400">${s.minDeliveryDays}–${s.maxDeliveryDays}d</div>` : '<span class="text-slate-400">—</span>'}
+                                    </td>
+                                    <td>
+                                        <button type="button" data-analytics-scope="state" data-state="${escapeHtml(s.stateKey)}" data-label="${escapeHtml(s.stateName)}" aria-label="Inspect ${escapeHtml(s.stateName)} orders" class="px-3 py-1.5 min-h-[32px] rounded-lg bg-slate-900 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">View (${s.totalOrders})</button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('');
+                        const activeSortTh = document.querySelector('#statePerfTable thead th[aria-sort]');
+                        if (activeSortTh) {
+                            sortStateTableByTh(activeSortTh, activeSortTh.getAttribute('aria-sort'), true);
+                        }
+                        applyStateSearchFilter();
+                    }
+                }
+
+                const hsBody = document.getElementById('hotspotTableBody');
+                setTxt('hotspotCountBadge', hotspots.length);
+                if (hsBody) {
+                    if (hotspots.length === 0) {
+                        hsBody.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-slate-400 font-semibold">No slow or problem hotspots detected right now.</td></tr>';
+                    } else {
+                        hsBody.innerHTML = hotspots.map((h) => {
+                            const lbl = h.city ? `${h.city} (${h.pincode})` : h.pincode;
+                            return `
+                                <tr>
+                                    <th scope="row">
+                                        <div class="font-extrabold text-slate-900">${escapeHtml(h.city || 'Pincode')} · <span class="font-mono text-blue-700">${escapeHtml(h.pincode)}</span></div>
+                                        <div class="text-[10px] font-medium text-slate-500">${escapeHtml(h.stateName)}${h.issueSummary ? ' · ' + escapeHtml(h.issueSummary) : ''}</div>
+                                    </th>
+                                    <td class="font-mono font-black text-slate-900 tabular-nums">${h.totalOrders}</td>
+                                    <td class="font-mono font-bold text-emerald-700 tabular-nums">${h.deliveredCount}</td>
+                                    <td class="font-mono font-bold ${h.returnedCount > 0 ? 'text-rose-700' : 'text-slate-400'} tabular-nums">${h.returnedCount}</td>
+                                    <td class="font-mono font-bold ${h.stuckCount > 0 ? 'text-amber-700' : 'text-slate-400'} tabular-nums">${h.stuckCount}</td>
+                                    <td class="font-mono font-bold ${h.avgDeliveryDays != null && h.avgDeliveryDays >= 8 ? 'text-rose-700' : 'text-slate-700'} tabular-nums">${h.avgDeliveryDays != null ? h.avgDeliveryDays + 'd' : '—'}</td>
+                                    <td>
+                                        <button type="button" data-analytics-scope="hotspot" data-hotspot="${escapeHtml(h.hotspotKey)}" data-label="${escapeHtml(lbl)}" class="px-3 py-1.5 min-h-[32px] rounded-lg bg-slate-900 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">Inspect (${h.totalOrders})</button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('');
+                    }
+                }
+            }
+
             function updateKpis(k) {
                 if (!k) return;
-                document.getElementById('kpiTotalConsignments').textContent = k.totalConsignments ?? 0;
-                document.getElementById('kpiUniqueBarcodes').textContent = k.uniqueBarcodes ?? 0;
-                document.getElementById('kpiDelivered').textContent = k.deliveredCount ?? 0;
-                document.getElementById('kpiBotSkipped').textContent = k.botSkippedBarcodes ?? 0;
-                document.getElementById('kpiActiveBarcodes').textContent = k.botActiveTrackBarcodes ?? 0;
-                document.getElementById('kpiOfd').textContent = k.outForDeliveryCount ?? 0;
-                document.getElementById('kpiTransit').textContent = (k.inTransitCount || 0) + (k.dispatchedCount || 0);
-                document.getElementById('kpiReturnedPending').textContent = (k.returnedCount || 0) + (k.pendingCount || 0);
+                latestKpis = k;
+                const setTxt = (id, val) => {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = val;
+                };
+                setTxt('kpiTodayDelivered', k.todayDeliveredCount ?? 0);
+                setTxt('kpiTodayExpected', k.todayExpectedDeliveredCount ?? 0);
+                setTxt('kpiTodayDateLabel', k.todayShortDateLabel || '');
+                setTxt('kpiDelivered', k.deliveredCount ?? 0);
+                setTxt('kpiBotSkipped', k.botSkippedBarcodes ?? 0);
+                setTxt('kpiActiveBarcodes', k.botActiveTrackBarcodes ?? 0);
+                setTxt('kpiOfd', k.outForDeliveryCount ?? 0);
+                setTxt('kpiTransit', (k.inTransitCount || 0) + (k.dispatchedCount || 0));
+                setTxt('kpiReturnedPending', (k.returnedCount || 0) + (k.pendingCount || 0));
             }
 
             document.getElementById('consSearchInput')?.addEventListener('input', function() {
@@ -1012,6 +2143,11 @@
                 if (!data.success) return;
                 currentConsignments = data.consignments || [];
                 updateKpis(data.kpis);
+                setTxtIfExists('quickConsCount', currentConsignments.length);
+                if (data.performanceReport) {
+                    currentPerformance = data.performanceReport;
+                    renderPerformanceAnalytics(currentPerformance);
+                }
                 const q = (document.getElementById('consSearchInput')?.value || '').trim().toLowerCase();
                 const filtered = q
                     ? currentConsignments.filter((cn) => `${cn.consignment_no} ${cn.title} ${cn.dispatch_date}`.toLowerCase().includes(q))
@@ -1024,16 +2160,29 @@
                 } else if (data.latestDelivered) {
                     currentLatestDelivered = data.latestDelivered;
                     renderLatestDeliveredRows(currentLatestDelivered, data.totalDeliveredCount);
+                    setTxtIfExists('quickLatestCount', data.totalDeliveredCount ?? currentLatestDelivered.length);
                 }
             }
 
+            function setTxtIfExists(id, val) {
+                const el = document.getElementById(id);
+                if (el) el.textContent = val;
+            }
+
             async function loadConsignmentParcels(consKey, forceRefresh = false) {
+                activeTodayScope = '';
+                activeDrillSpec = null;
+                updateTodayCardState();
                 activeConsKey = consKey;
                 const listSec = document.getElementById('consignmentListSection');
+                const analyticsSec = document.getElementById('deliveryAnalyticsSection');
                 const latestSec = document.getElementById('latestDeliveredSection');
+                const todaySec = document.getElementById('todayOrdersSection');
                 const detSec = document.getElementById('consignmentDetailSection');
                 listSec.classList.add('hidden');
+                analyticsSec?.classList.add('hidden');
                 latestSec?.classList.add('hidden');
+                todaySec?.classList.add('hidden');
                 detSec.classList.remove('hidden');
 
                 const cnMeta = currentConsignments.find((c) => c.consignment_key === consKey);
@@ -1074,8 +2223,13 @@
 
             window.closeConsignmentDrilldown = function() {
                 activeConsKey = '';
+                activeTodayScope = '';
+                activeDrillSpec = null;
+                updateTodayCardState();
                 document.getElementById('consignmentDetailSection').classList.add('hidden');
+                document.getElementById('todayOrdersSection')?.classList.add('hidden');
                 document.getElementById('consignmentListSection').classList.remove('hidden');
+                document.getElementById('deliveryAnalyticsSection')?.classList.remove('hidden');
                 document.getElementById('latestDeliveredSection')?.classList.remove('hidden');
                 renderConsignmentRows(currentConsignments);
             };
@@ -1177,6 +2331,8 @@
                             announce(payload.message || 'Tracking update completed.');
                             if (activeConsKey) {
                                 await loadConsignmentParcels(activeConsKey, true);
+                            } else if (activeDrillSpec) {
+                                await loadDrillOrders(activeDrillSpec, true);
                             } else {
                                 await refreshSummaryOnly(true);
                             }
@@ -1212,24 +2368,31 @@
             window.triggerArticleSync = function(forceAll) {
                 startSseProgress({
                     url: `/admin/api/indiapost-live-stream${forceAll ? '?forceAll=true' : ''}`,
-                    initialMsg: forceAll ? 'Tracking ALL parcels from India Post Portal...' : 'Tracking active parcels (skipping Delivered)...'
+                    initialMsg: forceAll ? 'Tracking ALL parcels from India Post Portal...' : 'Tracking active & <=7d delivered parcels (skipping 7d+ Delivered)...'
                 });
             };
 
             window.openArticleDetail = function(idxStr, source = 'drilldown') {
-                const list = source === 'latest' ? currentLatestDelivered : currentArticles;
+                const list = source === 'latest'
+                    ? currentLatestDelivered
+                    : (source === 'today' ? currentTodayArticles : currentArticles);
                 const item = list[Number(idxStr)];
                 if (!item) return;
                 document.getElementById('detailDialogTitle').textContent = `${item.order_no} · ${item.barcode}`;
                 const syncedStr = item.synced_at ? istFmt.format(new Date(item.synced_at)) : 'Never';
+                const stateCityStr = [item.city, item.state].filter(Boolean).join(', ') || item.state || 'Unknown';
+                const timingStr = item.is_delivered
+                    ? (item.transit_days != null ? `${item.transit_days} day(s) transit` : 'Delivered')
+                    : (item.booked_age_days != null ? `${item.booked_age_days} day(s) active${item.idle_days != null ? ` · ${item.idle_days}d idle` : ''}` : 'Awaiting booking');
                 document.getElementById('detailDialogBody').innerHTML = `
                     <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Consignment Batch</dt><dd class="font-bold text-blue-700 mt-0.5">${escapeHtml(item.consignment_no)} · ${escapeHtml(item.consignment_title)}</dd></div>
                     <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Customer</dt><dd class="font-bold text-slate-900 mt-0.5">${escapeHtml(item.name)}</dd></div>
                     <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Mobile / Pincode</dt><dd class="font-mono font-bold text-slate-900 mt-0.5">${escapeHtml(item.mobile || '—')} · ${escapeHtml(item.pincode || '—')}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">City / State</dt><dd class="font-bold text-slate-900 mt-0.5">${escapeHtml(stateCityStr)}</dd></div>
                     <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">India Post Status</dt><dd class="font-bold text-blue-700 mt-0.5">${escapeHtml(item.status_label)}</dd></div>
                     <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Avira Status</dt><dd class="font-bold text-slate-900 mt-0.5">${escapeHtml(item.avg_status)}</dd></div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Booked Date</dt><dd class="font-mono font-bold mt-0.5">${escapeHtml(item.booked_date || '—')}</dd></div>
-                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Delivery Date</dt><dd class="font-mono font-bold text-emerald-700 mt-0.5">${escapeHtml(item.delivery_date || '—')}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Booked Date</dt><dd class="font-mono font-bold mt-0.5">${escapeHtml(item.booked_date || '—')}${item.dispatch_days != null ? ` (Dispatch: ${item.dispatch_days}d)` : ''}</dd></div>
+                    <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Delivery / Timing</dt><dd class="font-mono font-bold ${item.is_delivered ? 'text-emerald-700' : (item.is_stuck ? 'text-rose-700' : 'text-amber-700')} mt-0.5">${escapeHtml(item.delivery_date || 'In Progress')} · ${escapeHtml(timingStr)}</dd></div>
                     <div class="col-span-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Destination &amp; Latest Event</dt><dd class="font-semibold text-slate-900 mt-0.5">${escapeHtml(item.destination || '—')} — ${escapeHtml(item.latest_event || 'No scan events yet')}</dd></div>
                     <div class="col-span-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200"><dt class="text-[10px] font-bold uppercase text-slate-400">Last Synced (IST)</dt><dd class="font-mono text-slate-700 mt-0.5">${escapeHtml(syncedStr)}</dd></div>
                 `;

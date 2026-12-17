@@ -54,7 +54,7 @@ module.exports = async (req, res) => {
                     om.amount,
                     om.dispatch_status,
                     CASE
-                        WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) IN ('PENDING', 'WAITING') THEN ''
+                        WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) IN ('PENDING', 'PACKED', 'WAITING') THEN ''
                         ELSE COALESCE(
                             NULLIF(TRIM(om.tracking_no), ''),
                             NULLIF(TRIM(ot.tracking_no), ''),

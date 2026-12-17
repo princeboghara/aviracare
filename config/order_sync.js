@@ -556,7 +556,7 @@ class AviraOrderSyncBot {
                 onProgress({ step: 'start', mode: 'details', message: 'Checking orders missing label name, items, mobile or pincode...', percent: 5 });
             }
 
-            const scopeFilter = scope === 'all' ? '' : `AND COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`;
+            const scopeFilter = scope === 'all' ? '' : `AND COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'PACKED', 'WAITING', 'RETURNED')`;
             const missingMetaRes = await pool.query(`
                 SELECT COUNT(*) as cnt FROM orders_master
                 WHERE avg_order_id IS NULL ${scopeFilter}
@@ -574,8 +574,8 @@ class AviraOrderSyncBot {
             const detailsCondition = force
                 ? '1 = 1'
                 : (scope === 'all'
-                    ? `(details_synced_at IS NULL OR COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED'))`
-                    : `COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'WAITING', 'RETURNED')`);
+                    ? `(details_synced_at IS NULL OR COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'PACKED', 'WAITING', 'RETURNED'))`
+                    : `COALESCE(dispatch_status, 'PENDING') IN ('PENDING', 'PACKED', 'WAITING', 'RETURNED')`);
             const targetRes = await pool.query(`
                 SELECT order_no, avg_order_id
                 FROM orders_master

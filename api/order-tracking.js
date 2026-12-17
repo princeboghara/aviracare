@@ -49,7 +49,7 @@ function resolveOrderTracking(row) {
     const parentRaw = String(row.parent_tracking_no || '').trim().toUpperCase();
     const linkedWith = String(row.with_order_no || '').trim().toUpperCase();
 
-    if (status === 'PENDING' || status === 'WAITING') {
+    if (status === 'PENDING' || status === 'PACKED' || status === 'WAITING') {
         return { tracking: '', rawTracking: '', isShopPickup: false, linkedWithOrder: '' };
     }
 

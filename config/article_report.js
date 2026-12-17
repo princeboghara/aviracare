@@ -5,6 +5,7 @@
 
 const db = require('../db');
 const pool = db.pool || db;
+const { IST_OFFSET_MS } = require('./schedule_helpers');
 
 const SUMMARY_CACHE_TTL_MS = 30 * 1000;
 let summaryCache = null;
@@ -14,17 +15,96 @@ const MONTHS_MAP = {
     jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
     jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
 };
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function parseCalendarDateScore(raw) {
+const STATE_TYPO_MAP = {
+    GUJRAT: 'GUJARAT',
+    CHATTISGARH: 'CHHATTISGARH',
+    MADHYAPRADESH: 'MADHYA PRADESH',
+    UTTRAKHAND: 'UTTARAKHAND',
+    HIMACHAL: 'HIMACHAL PRADESH',
+    'NEW DELHI': 'DELHI',
+    NCT: 'DELHI',
+    'NCT OF DELHI': 'DELHI',
+    JAMMUKASHMIR: 'JAMMU & KASHMIR',
+    'JAMMU AND KASHMIR': 'JAMMU & KASHMIR',
+    'JAMMU & KASHMIR': 'JAMMU & KASHMIR',
+    ORISSA: 'ODISHA',
+    PONDICHERRY: 'PUDUCHERRY',
+    UTTARANCHAL: 'UTTARAKHAND',
+    'WEST CHAMPARAN BIHAR': 'BIHAR',
+    CHANDRAPUR: 'MAHARASHTRA',
+    KUSHINAGAR: 'UTTAR PRADESH',
+    SHRAVASTI: 'UTTAR PRADESH',
+    'DADRA AND NAGAR HAVELI': 'DADRA & NAGAR HAVELI & DAMAN & DIU',
+    'DAMAN AND DIU': 'DADRA & NAGAR HAVELI & DAMAN & DIU'
+};
+
+const KNOWN_INDIAN_STATES = new Set([
+    'ANDHRA PRADESH', 'ARUNACHAL PRADESH', 'ASSAM', 'BIHAR', 'CHHATTISGARH', 'GOA', 'GUJARAT',
+    'HARYANA', 'HIMACHAL PRADESH', 'JHARKHAND', 'KARNATAKA', 'KERALA', 'MADHYA PRADESH',
+    'MAHARASHTRA', 'MANIPUR', 'MEGHALAYA', 'MIZORAM', 'NAGALAND', 'ODISHA', 'PUNJAB',
+    'RAJASTHAN', 'SIKKIM', 'TAMIL NADU', 'TELANGANA', 'TRIPURA', 'UTTAR PRADESH',
+    'UTTARAKHAND', 'WEST BENGAL', 'DELHI', 'JAMMU & KASHMIR', 'LADAKH', 'CHANDIGARH',
+    'PUDUCHERRY', 'ANDAMAN & NICOBAR ISLANDS', 'LAKSHADWEEP',
+    'DADRA & NAGAR HAVELI & DAMAN & DIU'
+]);
+
+const ISSUE_EVENT_REGEX = /redirect|undeliver|non.?deliver|not deliver|door lock|insufficient|refused|hold|missent/i;
+
+function normalizeStateKeyRaw(raw) {
+    const clean = String(raw || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!clean) return '';
+    return STATE_TYPO_MAP[clean] || clean;
+}
+
+function formatStateTitle(stateKey) {
+    if (!stateKey || stateKey === 'UNKNOWN') return 'Unknown';
+    return stateKey
+        .split(' ')
+        .map((w) => (w === '&' || w === 'AND' || w === 'OF' ? w.toLowerCase() : (w.charAt(0) + w.slice(1).toLowerCase())))
+        .join(' ')
+        .replace(/^./, (c) => c.toUpperCase());
+}
+
+function resolveCleanState(omState, pinState) {
+    const omNorm = normalizeStateKeyRaw(omState);
+    const pinNorm = normalizeStateKeyRaw(pinState);
+    let key = '';
+    if (omNorm && KNOWN_INDIAN_STATES.has(omNorm)) {
+        key = omNorm;
+    } else if (pinNorm && KNOWN_INDIAN_STATES.has(pinNorm)) {
+        key = pinNorm;
+    } else {
+        key = omNorm || pinNorm || 'UNKNOWN';
+    }
+    return { key, name: formatStateTitle(key) };
+}
+
+function getTodayIstInfo(nowMs = Date.now()) {
+    const istDate = new Date(nowMs + IST_OFFSET_MS);
+    const year = istDate.getUTCFullYear();
+    const month = istDate.getUTCMonth() + 1;
+    const day = istDate.getUTCDate();
+    const score = year * 10000 + month * 100 + day;
+    const shortLabel = `${String(day).padStart(2, '0')} ${MONTHS_SHORT[month - 1]}`;
+    const label = `${shortLabel} ${year}`;
+    return { year, month, day, score, shortLabel, label, utcMs: Date.UTC(year, month - 1, day) };
+}
+
+function parseCalendarParts(raw) {
     const str = String(raw || '').trim();
-    if (!str) return 0;
+    if (!str) return null;
     // Matches "16 Dec 2026" or "16 Dec, 2026"
     let m = str.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*[\s,]+(\d{4})/);
     if (m) {
         const day = Number(m[1]);
         const month = MONTHS_MAP[m[2].toLowerCase()] || 0;
         const year = Number(m[3]);
-        if (year && month && day) return year * 10000 + month * 100 + day;
+        if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+            return { year, month, day };
+        }
+        return null;
     }
     // Matches "16-12-2026" or "16/12/2026"
     m = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
@@ -32,14 +112,50 @@ function parseCalendarDateScore(raw) {
         const day = Number(m[1]);
         const month = Number(m[2]);
         const year = Number(m[3]);
-        if (year && month && day) return year * 10000 + month * 100 + day;
+        if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+            return { year, month, day };
+        }
+        return null;
     }
     // Matches ISO "2026-12-16"
     m = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
     if (m) {
-        return Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+        const year = Number(m[1]);
+        const month = Number(m[2]);
+        const day = Number(m[3]);
+        if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+            return { year, month, day };
+        }
+        return null;
     }
-    return 0;
+    return null;
+}
+
+function parseCalendarDateScore(raw) {
+    const p = parseCalendarParts(raw);
+    return p ? p.year * 10000 + p.month * 100 + p.day : 0;
+}
+
+function parseCalendarUtcMs(raw) {
+    const p = parseCalendarParts(raw);
+    return p ? Date.UTC(p.year, p.month - 1, p.day) : null;
+}
+
+function extractEventDateStr(rawEvent) {
+    const str = String(rawEvent || '');
+    if (!str) return '';
+    const dmy = str.match(/(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/);
+    if (dmy) return dmy[1];
+    const dMonY = str.match(/(\d{1,2}\s+[A-Za-z]{3}[a-z]*[\s,]+\d{4})/);
+    return dMonY ? dMonY[1] : '';
+}
+
+function extractEventDateScore(rawEvent) {
+    return parseCalendarDateScore(extractEventDateStr(rawEvent));
+}
+
+function extractEventDateUtcMs(rawEvent) {
+    return parseCalendarUtcMs(extractEventDateStr(rawEvent));
 }
 
 function extractOrderNum(orderNo, fallbackId) {
@@ -161,6 +277,8 @@ const FAST_JOINED_CTE = `
         mb.booked_date AS mb_booked_date,
         mb.delivery_date AS mb_delivery_date,
         mb.last_sync_time AS mb_synced_at,
+        pin.city AS pin_city,
+        pin.state AS pin_state,
         c.id AS consignment_id,
         c.consignment_no,
         c.title AS consignment_title,
@@ -169,13 +287,34 @@ const FAST_JOINED_CTE = `
     LEFT JOIN cp_ord_map cpo ON UPPER(TRIM(b.order_no)) = cpo.ord_no
     LEFT JOIN cp_trk_map cpt ON b.barcode = cpt.trk
     LEFT JOIN mb_map mb ON b.barcode = mb.trk
+    LEFT JOIN LATERAL (
+        SELECT city, state
+        FROM pincodes
+        WHERE TRIM(pincode) = NULLIF(regexp_replace(COALESCE(b.pincode, ''), '[^0-9]', '', 'g'), '')
+        ORDER BY id ASC
+        LIMIT 1
+    ) pin ON (b.pincode IS NOT NULL AND TRIM(b.pincode) != '')
     LEFT JOIN consignments c ON c.id = COALESCE(cpo.consignment_id, cpt.consignment_id, mb.consignment_id)
 `;
 
-function buildReportStructures(rows) {
+function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
     const uniqueBarcodeState = new Map();
     const consignmentMap = new Map();
+    const stateStatsMap = new Map();
+    const hotspotStatsMap = new Map();
     const allArticles = [];
+    const speedBuckets = { fast_0_3: 0, normal_4_5: 0, slow_6_8: 0, very_slow_9_plus: 0 };
+    const agingBuckets = { fresh_0_3: 0, mid_4_7: 0, aging_8_plus: 0 };
+    let transitDaysSum = 0;
+    let transitDaysCount = 0;
+    let minTransitDays = null;
+    let maxTransitDays = null;
+    let dispatchDaysSum = 0;
+    let dispatchDaysCount = 0;
+    let activeMeasuredCount = 0;
+    let stuckActiveCount = 0;
+    let issueActiveCount = 0;
+    const todayUtcMs = todayIst.utcMs || Date.UTC(todayIst.year, todayIst.month - 1, todayIst.day);
     const kpis = {
         totalArticles: 0,
         uniqueBarcodes: 0,
@@ -188,7 +327,15 @@ function buildReportStructures(rows) {
         pendingCount: 0,
         botSkippedBarcodes: 0,
         botActiveTrackBarcodes: 0,
-        aviraDeliveredMismatchCount: 0
+        aviraDeliveredMismatchCount: 0,
+        todayDateLabel: todayIst.label,
+        todayShortDateLabel: todayIst.shortLabel,
+        todayDeliveredCount: 0,
+        todayExpectedDeliveredCount: 0,
+        todayExpectedPendingOfdCount: 0,
+        avgDeliveryDays: null,
+        avgDispatchDays: null,
+        stuckActiveCount: 0
     };
 
     for (const r of rows) {
@@ -204,7 +351,86 @@ function buildReportStructures(rows) {
         const syncedAtRaw = r.ip_synced_at || r.mb_synced_at || null;
         const avgStatus = String(r.avg_status || 'PENDING').trim().toUpperCase();
         const isDelivered = classified.key === 'delivered';
-        const isSkippedByBot = isDelivered;
+
+        const delivScore = parseCalendarDateScore(deliveryDate);
+        const eventScore = extractEventDateScore(latestEvent);
+        const isTodayDelivered = isDelivered && (delivScore > 0 ? delivScore === todayIst.score : eventScore === todayIst.score);
+        const isTodayExpected = isTodayDelivered || classified.key === 'out_for_delivery';
+
+        const stateInfo = resolveCleanState(r.state, r.pin_state);
+        const cleanPin = String(r.pincode || '').replace(/[^0-9]/g, '').trim() || String(r.pincode || '').trim();
+        const cleanCity = String(r.city || r.pin_city || destination || '').trim();
+        const hotspotKey = cleanPin || `${cleanCity.toUpperCase()}|${stateInfo.key}`;
+
+        const orderMs = parseCalendarUtcMs(r.order_date);
+        const bookedMs = parseCalendarUtcMs(bookedDate);
+        const delivMs = parseCalendarUtcMs(deliveryDate);
+        const eventMs = extractEventDateUtcMs(latestEvent);
+
+        let syncedUtcMs = null;
+        if (syncedAtRaw) {
+            const sDt = new Date(new Date(syncedAtRaw).getTime() + IST_OFFSET_MS);
+            if (!Number.isNaN(sDt.getTime())) {
+                syncedUtcMs = Date.UTC(sDt.getUTCFullYear(), sDt.getUTCMonth(), sDt.getUTCDate());
+            }
+        }
+        const effDelivMs = delivMs !== null ? delivMs : syncedUtcMs;
+        const daysSinceDelivered = (isDelivered && effDelivMs !== null)
+            ? Math.max(0, Math.round((todayUtcMs - effDelivMs) / 86400000))
+            : null;
+        const isDeliveredMonitoring = Boolean(isDelivered && (daysSinceDelivered === null || daysSinceDelivered <= 7));
+        const isSkippedByBot = Boolean(isDelivered && daysSinceDelivered !== null && daysSinceDelivered > 7);
+
+        let transitDays = null;
+        let speedBucket = '';
+        if (isDelivered && bookedMs !== null && delivMs !== null) {
+            const diff = Math.round((delivMs - bookedMs) / 86400000);
+            if (diff >= 0 && diff <= 180) {
+                transitDays = diff;
+                transitDaysSum += diff;
+                transitDaysCount++;
+                if (minTransitDays === null || diff < minTransitDays) minTransitDays = diff;
+                if (maxTransitDays === null || diff > maxTransitDays) maxTransitDays = diff;
+                if (diff <= 3) { speedBucket = '0_3'; speedBuckets.fast_0_3++; }
+                else if (diff <= 5) { speedBucket = '4_5'; speedBuckets.normal_4_5++; }
+                else if (diff <= 8) { speedBucket = '6_8'; speedBuckets.slow_6_8++; }
+                else { speedBucket = '9_plus'; speedBuckets.very_slow_9_plus++; }
+            }
+        }
+
+        let dispatchDays = null;
+        if (orderMs !== null && bookedMs !== null) {
+            const dDiff = Math.round((bookedMs - orderMs) / 86400000);
+            if (dDiff >= 0 && dDiff <= 90) {
+                dispatchDays = dDiff;
+                dispatchDaysSum += dDiff;
+                dispatchDaysCount++;
+            }
+        }
+
+        const isActiveMoving = !isDelivered && classified.key !== 'returned' && classified.key !== 'pending';
+        let bookedAgeDays = null;
+        let idleDays = null;
+        let agingBucket = '';
+        let hasIssue = false;
+        let isStuck = false;
+        if (isActiveMoving) {
+            if (bookedMs !== null) {
+                bookedAgeDays = Math.max(0, Math.round((todayUtcMs - bookedMs) / 86400000));
+                activeMeasuredCount++;
+                if (bookedAgeDays <= 3) { agingBucket = '0_3'; agingBuckets.fresh_0_3++; }
+                else if (bookedAgeDays <= 7) { agingBucket = '4_7'; agingBuckets.mid_4_7++; }
+                else { agingBucket = '8_plus'; agingBuckets.aging_8_plus++; }
+            }
+            const refEventMs = eventMs !== null ? eventMs : bookedMs;
+            if (refEventMs !== null) {
+                idleDays = Math.max(0, Math.round((todayUtcMs - refEventMs) / 86400000));
+            }
+            hasIssue = ISSUE_EVENT_REGEX.test(`${chosenStatus} ${latestEvent}`);
+            if (hasIssue) issueActiveCount++;
+            isStuck = Boolean((idleDays !== null && idleDays >= 4) || hasIssue);
+            if (isStuck) stuckActiveCount++;
+        }
 
         kpis.totalArticles++;
         if (classified.key === 'delivered') kpis.deliveredCount++;
@@ -214,14 +440,80 @@ function buildReportStructures(rows) {
         else if (classified.key === 'pending') kpis.pendingCount++;
         else kpis.inTransitCount++;
 
+        if (isTodayDelivered) kpis.todayDeliveredCount++;
+        if (isTodayExpected) kpis.todayExpectedDeliveredCount++;
+
         if (isDelivered && !['DELIVERED', 'CANCELLED', 'RETURNED'].includes(avgStatus)) {
             kpis.aviraDeliveredMismatchCount++;
         }
 
         if (!uniqueBarcodeState.has(barcode)) {
             uniqueBarcodeState.set(barcode, isSkippedByBot);
-        } else if (isSkippedByBot) {
-            uniqueBarcodeState.set(barcode, true);
+        } else if (!isSkippedByBot) {
+            uniqueBarcodeState.set(barcode, false);
+        }
+
+        if (!stateStatsMap.has(stateInfo.key)) {
+            stateStatsMap.set(stateInfo.key, {
+                stateKey: stateInfo.key,
+                stateName: stateInfo.name,
+                totalOrders: 0,
+                deliveredCount: 0,
+                activeCount: 0,
+                returnedCount: 0,
+                pendingCount: 0,
+                stuckCount: 0,
+                transitDaysSum: 0,
+                transitDaysCount: 0,
+                minDeliveryDays: null,
+                maxDeliveryDays: null,
+                dispatchDaysSum: 0,
+                dispatchDaysCount: 0
+            });
+        }
+        const stRow = stateStatsMap.get(stateInfo.key);
+        stRow.totalOrders++;
+        if (isDelivered) stRow.deliveredCount++;
+        else if (classified.key === 'returned') stRow.returnedCount++;
+        else if (classified.key === 'pending') stRow.pendingCount++;
+        else stRow.activeCount++;
+        if (isStuck) stRow.stuckCount++;
+        if (transitDays !== null) {
+            stRow.transitDaysSum += transitDays;
+            stRow.transitDaysCount++;
+            if (stRow.minDeliveryDays === null || transitDays < stRow.minDeliveryDays) stRow.minDeliveryDays = transitDays;
+            if (stRow.maxDeliveryDays === null || transitDays > stRow.maxDeliveryDays) stRow.maxDeliveryDays = transitDays;
+        }
+        if (dispatchDays !== null) {
+            stRow.dispatchDaysSum += dispatchDays;
+            stRow.dispatchDaysCount++;
+        }
+
+        if (hotspotKey) {
+            if (!hotspotStatsMap.has(hotspotKey)) {
+                hotspotStatsMap.set(hotspotKey, {
+                    hotspotKey,
+                    pincode: cleanPin,
+                    city: cleanCity || destination || cleanPin || stateInfo.name,
+                    stateKey: stateInfo.key,
+                    stateName: stateInfo.name,
+                    totalOrders: 0,
+                    deliveredCount: 0,
+                    returnedCount: 0,
+                    stuckCount: 0,
+                    transitDaysSum: 0,
+                    transitDaysCount: 0
+                });
+            }
+            const hRow = hotspotStatsMap.get(hotspotKey);
+            hRow.totalOrders++;
+            if (isDelivered) hRow.deliveredCount++;
+            if (classified.key === 'returned') hRow.returnedCount++;
+            if (isStuck) hRow.stuckCount++;
+            if (transitDays !== null) {
+                hRow.transitDaysSum += transitDays;
+                hRow.transitDaysCount++;
+            }
         }
 
         const cId = r.consignment_id ? Number(r.consignment_id) : null;
@@ -257,9 +549,11 @@ function buildReportStructures(rows) {
             member_id: r.member_id || '',
             name: r.name || 'Customer',
             mobile: r.mobile || '',
-            pincode: r.pincode || '',
-            city: r.city || '',
-            state: r.state || '',
+            pincode: cleanPin,
+            city: cleanCity,
+            state: stateInfo.name,
+            state_key: stateInfo.key,
+            hotspot_key: hotspotKey,
             amount: Number(r.amount || 0),
             barcode,
             raw_tracking: r.tracking_no || barcode,
@@ -279,10 +573,26 @@ function buildReportStructures(rows) {
             latest_event: latestEvent,
             synced_at: syncedAtRaw ? new Date(syncedAtRaw).toISOString() : null,
             is_delivered: isDelivered,
+            is_today_delivered: isTodayDelivered,
+            is_today_expected: isTodayExpected,
+            days_since_delivered: daysSinceDelivered,
+            delivered_monitoring: isDeliveredMonitoring,
+            transit_days: transitDays,
+            dispatch_days: dispatchDays,
+            booked_age_days: bookedAgeDays,
+            idle_days: idleDays,
+            speed_bucket: speedBucket,
+            aging_bucket: agingBucket,
+            has_issue: hasIssue,
+            is_stuck: isStuck,
             skipped_by_bot: isSkippedByBot
         });
     }
 
+    kpis.todayExpectedPendingOfdCount = kpis.outForDeliveryCount;
+    kpis.avgDeliveryDays = transitDaysCount > 0 ? Math.round((transitDaysSum / transitDaysCount) * 10) / 10 : null;
+    kpis.avgDispatchDays = dispatchDaysCount > 0 ? Math.round((dispatchDaysSum / dispatchDaysCount) * 10) / 10 : null;
+    kpis.stuckActiveCount = stuckActiveCount;
     kpis.uniqueBarcodes = uniqueBarcodeState.size;
     for (const skipped of uniqueBarcodeState.values()) {
         if (skipped) kpis.botSkippedBarcodes++;
@@ -361,11 +671,82 @@ function buildReportStructures(rows) {
         }
     }
 
-    return { kpis, consignments, allArticles, latestDeliveredAll, recentDeliveryDates };
+    const states = [...stateStatsMap.values()]
+        .map((s) => {
+            const avgDeliveryDays = s.transitDaysCount > 0 ? Math.round((s.transitDaysSum / s.transitDaysCount) * 10) / 10 : null;
+            const avgDispatchDays = s.dispatchDaysCount > 0 ? Math.round((s.dispatchDaysSum / s.dispatchDaysCount) * 10) / 10 : null;
+            return {
+                stateKey: s.stateKey,
+                stateName: s.stateName,
+                totalOrders: s.totalOrders,
+                deliveredCount: s.deliveredCount,
+                activeCount: s.activeCount,
+                returnedCount: s.returnedCount,
+                pendingCount: s.pendingCount,
+                stuckCount: s.stuckCount,
+                deliveryPct: s.totalOrders > 0 ? Math.round((s.deliveredCount / s.totalOrders) * 100) : 0,
+                rtoPct: s.totalOrders > 0 ? Math.round((s.returnedCount / s.totalOrders) * 1000) / 10 : 0,
+                avgDeliveryDays,
+                minDeliveryDays: s.minDeliveryDays,
+                maxDeliveryDays: s.maxDeliveryDays,
+                avgDispatchDays
+            };
+        })
+        .sort((a, b) => b.totalOrders - a.totalOrders);
+
+    const hotspots = [...hotspotStatsMap.values()]
+        .map((h) => {
+            const avgDeliveryDays = h.transitDaysCount > 0 ? Math.round((h.transitDaysSum / h.transitDaysCount) * 10) / 10 : null;
+            const problemScore = (h.returnedCount * 10) + (h.stuckCount * 8) + (avgDeliveryDays || 0);
+            const badges = [];
+            if (h.returnedCount > 0) badges.push(`${h.returnedCount} RTO`);
+            if (h.stuckCount > 0) badges.push(`${h.stuckCount} Stuck`);
+            if (avgDeliveryDays !== null && avgDeliveryDays >= 7) badges.push(`${avgDeliveryDays}d Avg`);
+            return {
+                hotspotKey: h.hotspotKey,
+                pincode: h.pincode,
+                city: h.city,
+                stateKey: h.stateKey,
+                stateName: h.stateName,
+                totalOrders: h.totalOrders,
+                deliveredCount: h.deliveredCount,
+                returnedCount: h.returnedCount,
+                stuckCount: h.stuckCount,
+                avgDeliveryDays,
+                problemScore,
+                issueSummary: badges.join(' · ') || `${avgDeliveryDays ?? '-'}d Avg`
+            };
+        })
+        .filter((h) => h.returnedCount > 0 || h.stuckCount > 0 || (h.avgDeliveryDays !== null && h.avgDeliveryDays >= 8))
+        .sort((a, b) => (b.problemScore - a.problemScore) || (b.totalOrders - a.totalOrders))
+        .slice(0, 12);
+
+    const performanceReport = {
+        speedSummary: {
+            avgDeliveryDays: kpis.avgDeliveryDays,
+            fastestDays: minTransitDays,
+            slowestDays: maxTransitDays,
+            deliveredWithDaysCount: transitDaysCount,
+            avgDispatchDays: kpis.avgDispatchDays,
+            dispatchMeasuredCount: dispatchDaysCount,
+            buckets: speedBuckets
+        },
+        agingSummary: {
+            activeMeasuredCount,
+            stuckCount: stuckActiveCount,
+            issueCount: issueActiveCount,
+            buckets: agingBuckets
+        },
+        states,
+        hotspots
+    };
+
+    return { kpis, consignments, allArticles, latestDeliveredAll, recentDeliveryDates, performanceReport };
 }
 
 async function loadFastDataset({ forceRefresh = false } = {}) {
-    if (!forceRefresh && summaryCache && (Date.now() - summaryCache.loadedAtMs < SUMMARY_CACHE_TTL_MS)) {
+    const todayIst = getTodayIstInfo();
+    if (!forceRefresh && summaryCache && summaryCache.loadedIstScore === todayIst.score && (Date.now() - summaryCache.loadedAtMs < SUMMARY_CACHE_TTL_MS)) {
         return summaryCache;
     }
     if (summaryPromise) {
@@ -374,13 +755,15 @@ async function loadFastDataset({ forceRefresh = false } = {}) {
 
     summaryPromise = (async () => {
         try {
+            const freshTodayIst = getTodayIstInfo();
             const res = await pool.query(`
                 ${FAST_JOINED_CTE}
                 ORDER BY CASE WHEN b.order_no ~ '^ORD-[0-9]+$' THEN CAST(SUBSTRING(b.order_no FROM 5) AS INTEGER) ELSE b.id END DESC
             `);
-            const built = buildReportStructures(res.rows);
+            const built = buildReportStructures(res.rows, freshTodayIst);
             summaryCache = {
                 ...built,
+                loadedIstScore: freshTodayIst.score,
                 loadedAtMs: Date.now()
             };
             return summaryCache;
@@ -407,7 +790,8 @@ async function getConsignmentSummary({ search = '', latestLimit = 30, forceRefre
         totalConsignmentsCount: data.consignments.length,
         latestDelivered: data.latestDeliveredAll.slice(0, safeLimit),
         totalDeliveredCount: data.latestDeliveredAll.length,
-        recentDeliveryDates: data.recentDeliveryDates
+        recentDeliveryDates: data.recentDeliveryDates,
+        performanceReport: data.performanceReport
     };
 }
 
@@ -441,35 +825,121 @@ async function getLatestDelivered({ limit = 50, search = '', date = '', forceRef
     };
 }
 
-async function getArticleReport({ statusFilter = 'all', consignmentFilter = 'all', search = '', forceRefresh = false } = {}) {
+async function getArticleReport({
+    statusFilter = 'all',
+    consignmentFilter = 'all',
+    scope = '',
+    stateFilter = '',
+    hotspotFilter = '',
+    search = '',
+    forceRefresh = false
+} = {}) {
     const data = await loadFastDataset({ forceRefresh });
     const cleanStatus = String(statusFilter || 'all').trim().toLowerCase();
     const cleanCons = String(consignmentFilter || 'all').trim().toLowerCase();
+    const cleanScope = String(scope || '').trim().toLowerCase();
+    const cleanState = String(stateFilter || '').trim().toUpperCase();
+    const cleanHotspot = String(hotspotFilter || '').trim().toUpperCase();
     const cleanSearch = String(search || '').trim().toLowerCase();
 
-    const filteredArticles = data.allArticles.filter((item) => {
+    const SPEED_SCOPE_MAP = {
+        speed_0_3: '0_3',
+        speed_4_5: '4_5',
+        speed_6_8: '6_8',
+        speed_9_plus: '9_plus'
+    };
+    const AGING_SCOPE_MAP = {
+        aging_0_3: '0_3',
+        aging_4_7: '4_7',
+        aging_8_plus: '8_plus'
+    };
+
+    let filteredArticles = data.allArticles.filter((item) => {
+        if (cleanScope === 'today_delivered' && !item.is_today_delivered) {
+            return false;
+        }
+        if (cleanScope === 'today_expected' && !item.is_today_expected) {
+            return false;
+        }
+        if (SPEED_SCOPE_MAP[cleanScope] && item.speed_bucket !== SPEED_SCOPE_MAP[cleanScope]) {
+            return false;
+        }
+        if (AGING_SCOPE_MAP[cleanScope] && item.aging_bucket !== AGING_SCOPE_MAP[cleanScope]) {
+            return false;
+        }
+        if (cleanScope === 'stuck_active' && !item.is_stuck) {
+            return false;
+        }
+        if ((cleanScope === 'state' || cleanState) && item.state_key !== cleanState) {
+            return false;
+        }
+        if ((cleanScope === 'hotspot' || cleanHotspot) && item.hotspot_key !== cleanHotspot) {
+            return false;
+        }
         if (cleanCons !== 'all' && item.consignment_key !== cleanCons) {
             return false;
         }
         if (cleanStatus !== 'all') {
             if (cleanStatus === 'active_track') {
                 if (item.is_delivered) return false;
+            } else if (cleanStatus === 'state_active') {
+                if (item.is_delivered || item.status_key === 'returned' || item.status_key === 'pending') return false;
             } else if (item.status_key !== cleanStatus) {
                 return false;
             }
         }
         if (cleanSearch) {
-            const hay = `${item.order_no} ${item.barcode} ${item.name} ${item.member_id} ${item.mobile} ${item.consignment_no} ${item.consignment_title} ${item.destination} ${item.pincode} ${item.status_label} ${item.latest_event}`.toLowerCase();
+            const hay = `${item.order_no} ${item.barcode} ${item.name} ${item.member_id} ${item.mobile} ${item.consignment_no} ${item.consignment_title} ${item.destination} ${item.state} ${item.city} ${item.pincode} ${item.status_label} ${item.latest_event}`.toLowerCase();
             if (!hay.includes(cleanSearch)) return false;
         }
         return true;
     });
 
+    if (cleanScope === 'today_delivered' || cleanScope === 'today_expected') {
+        filteredArticles = filteredArticles.toSorted((a, b) => {
+            if (cleanScope === 'today_expected' && a.is_delivered !== b.is_delivered) {
+                return a.is_delivered ? 1 : -1;
+            }
+            const aSync = a.synced_at ? Date.parse(a.synced_at) || 0 : 0;
+            const bSync = b.synced_at ? Date.parse(b.synced_at) || 0 : 0;
+            if (bSync !== aSync) return bSync - aSync;
+            return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
+        });
+    } else if (SPEED_SCOPE_MAP[cleanScope]) {
+        filteredArticles = filteredArticles.toSorted((a, b) => {
+            const dDiff = (b.transit_days ?? -1) - (a.transit_days ?? -1);
+            if (cleanScope === 'speed_0_3') {
+                const ascDiff = (a.transit_days ?? 999) - (b.transit_days ?? 999);
+                if (ascDiff !== 0) return ascDiff;
+            } else if (dDiff !== 0) {
+                return dDiff;
+            }
+            return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
+        });
+    } else if (AGING_SCOPE_MAP[cleanScope] || cleanScope === 'stuck_active') {
+        filteredArticles = filteredArticles.toSorted((a, b) => {
+            const idleDiff = (b.idle_days ?? -1) - (a.idle_days ?? -1);
+            if (idleDiff !== 0) return idleDiff;
+            const ageDiff = (b.booked_age_days ?? -1) - (a.booked_age_days ?? -1);
+            if (ageDiff !== 0) return ageDiff;
+            return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
+        });
+    }
+
     return {
         kpis: data.kpis,
         consignments: data.consignments,
+        performanceReport: data.performanceReport,
         articles: filteredArticles,
         totalUnfilteredCount: data.allArticles.length
+    };
+}
+
+async function getStatePerformanceReport({ forceRefresh = false } = {}) {
+    const data = await loadFastDataset({ forceRefresh });
+    return {
+        kpis: data.kpis,
+        performanceReport: data.performanceReport
     };
 }
 
@@ -477,6 +947,7 @@ module.exports = {
     getConsignmentSummary,
     getLatestDelivered,
     getArticleReport,
+    getStatePerformanceReport,
     invalidateArticleReportCache,
     extractBarcode,
     classifyArticleStatus

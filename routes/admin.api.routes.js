@@ -203,7 +203,14 @@ router.post('/upload-orders-excel', upload.single('excelFile'), async (req, res)
 // 📦 Shared Helper: Fetch all orders from orders_master with tracking, dispatch status & v2 details
 const getOrdersMasterWithTracking = () => db.getOrdersMasterWithTracking();
 
-const VALID_DISPATCH_STATUSES = new Set(['PENDING', 'WAITING', 'DISPATCHED', 'SHOPPY', 'RETURNED', 'REDISPATCHED']);
+const VALID_DISPATCH_STATUSES = new Set(['PENDING', 'PACKED', 'WAITING', 'DISPATCHED', 'SHOPPY', 'RETURNED', 'REDISPATCHED']);
+const UNSHIPPED_DISPATCH_STATUSES = new Set(['PENDING', 'PACKED', 'WAITING']);
+
+function getMainDbUnshippedLabel(status) {
+    if (status === 'WAITING') return 'Waiting';
+    if (status === 'PACKED') return 'Packed';
+    return 'Pending';
+}
 
 /**
  * Resolves the next dispatch_status cleanly given current status, tracking, and optional explicit target.
@@ -217,7 +224,7 @@ function resolveNextDispatchStatus(currentStatus, currentTracking, nextTracking,
     if (nextTracking) {
         if (nextTracking.toUpperCase().includes('SHOP') && curStatus !== 'RETURNED') return 'SHOPPY';
         if (curStatus === 'RETURNED') return 'REDISPATCHED';
-        if (curStatus === 'PENDING' || curStatus === 'WAITING' || curStatus === 'SHOPPY') return 'DISPATCHED';
+        if (UNSHIPPED_DISPATCH_STATUSES.has(curStatus) || curStatus === 'SHOPPY') return 'DISPATCHED';
         return curStatus;
     }
     return (curStatus === 'DISPATCHED' || curStatus === 'SHOPPY') ? 'PENDING' : curStatus;
@@ -245,7 +252,7 @@ async function propagateTrackingToWithOrdersBatch(parentEntries = [], { deferSto
         UPDATE orders_master AS om
         SET tracking_no = u.tracking_no,
             dispatch_status = CASE
-                WHEN COALESCE(UPPER(TRIM(om.dispatch_status)), 'PENDING') IN ('PENDING', 'WAITING', 'DISPATCHED', 'SHOPPY') THEN u.child_status
+                WHEN COALESCE(UPPER(TRIM(om.dispatch_status)), 'PENDING') IN ('PENDING', 'PACKED', 'WAITING', 'DISPATCHED', 'SHOPPY') THEN u.child_status
                 ELSE om.dispatch_status
             END
         FROM unnest($1::varchar[], $2::varchar[], $3::varchar[]) AS u(parent_ord, tracking_no, child_status)
@@ -344,7 +351,7 @@ async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPat
             dispatch_status = CASE
                 WHEN $1::varchar != '' AND UPPER($1::varchar) LIKE '%SHOP%' THEN 'SHOPPY'
                 WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') = 'RETURNED' THEN 'REDISPATCHED'
-                WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') IN ('PENDING', 'WAITING', 'SHOPPY') THEN 'DISPATCHED'
+                WHEN $1::varchar != '' AND COALESCE(UPPER(TRIM(dispatch_status)), 'PENDING') IN ('PENDING', 'PACKED', 'WAITING', 'SHOPPY') THEN 'DISPATCHED'
                 ELSE COALESCE(dispatch_status, 'PENDING')
             END,
             redispatched_at = CASE
@@ -381,7 +388,7 @@ async function syncOrderMasterTrackingOnManualSave(orderNo, tracking, contactPat
 async function resetOrderTrackingForUnshippedStatus(orderNo, targetStatus) {
     const cleanOrd = String(orderNo || '').toUpperCase().trim();
     if (!cleanOrd) return;
-    const mbStatus = targetStatus === 'WAITING' ? 'Waiting' : 'Pending';
+    const mbStatus = getMainDbUnshippedLabel(targetStatus);
 
     await db.query('DELETE FROM order_trackings WHERE UPPER(TRIM(order_no)) = $1::varchar', [cleanOrd]);
     await db.query('DELETE FROM consignment_parcels WHERE UPPER(TRIM(order_no)) = $1::varchar', [cleanOrd]);
@@ -438,7 +445,7 @@ router.post('/update-order/:id', async (req, res) => {
             ? (cleanTracking.includes('SHOP') ? 'SHOPPY' : 'DISPATCHED')
             : resolveNextDispatchStatus(prev.dispatch_status, prevTracking, cleanTracking, dispatchStatus);
 
-        const isUnshippedStatus = (nextStatus === 'PENDING' || nextStatus === 'WAITING');
+        const isUnshippedStatus = UNSHIPPED_DISPATCH_STATUSES.has(nextStatus);
         if (isUnshippedStatus) {
             cleanTracking = '';
         }
@@ -3473,11 +3480,12 @@ router.get('/orders-v2/print-slips', async (req, res) => {
 router.post('/orders-v2/update-status', async (req, res) => {
     try {
         await db.ensureOrdersV2Schema();
-        const { ids, status, trackingNo, note, returnCondition } = req.body;
-        const targetStatus = String(status || '').toUpperCase().trim();
+        const { ids, status, action, isRedispatch, trackingNo, note, returnCondition } = req.body;
+        const isRedispatchAction = String(action || '').toUpperCase().trim() === 'REDISPATCH' || Boolean(isRedispatch);
+        const targetStatus = isRedispatchAction ? 'PENDING' : String(status || '').toUpperCase().trim();
 
         if (!VALID_DISPATCH_STATUSES.has(targetStatus)) {
-            return res.status(400).json({ success: false, msg: 'Invalid dispatch status. Use PENDING, WAITING, DISPATCHED, SHOPPY, RETURNED, or REDISPATCHED.' });
+            return res.status(400).json({ success: false, msg: 'Invalid dispatch status. Use PENDING, PACKED, WAITING, DISPATCHED, SHOPPY, RETURNED, or REDISPATCHED.' });
         }
 
         const numericIds = (Array.isArray(ids) ? ids : [ids])
@@ -3488,14 +3496,15 @@ router.post('/orders-v2/update-status', async (req, res) => {
         }
 
         const cleanTracking = trackingNo !== undefined ? String(trackingNo).trim().toUpperCase() : null;
-        const cleanNote = note !== undefined ? String(note).trim() : '';
+        const rawNote = note !== undefined ? String(note).trim() : '';
+        const cleanNote = rawNote || (isRedispatchAction ? 'Redispatched' : '');
 
         const existingRes = await db.query(
             'SELECT id, order_no, member_id, name, order_date, pv, amount, tracking_no, dispatch_status, tracking_history, items_json FROM orders_master WHERE id = ANY($1::int[])',
             [numericIds]
         );
 
-        const isUnshippedTarget = (targetStatus === 'PENDING' || targetStatus === 'WAITING');
+        const isUnshippedTarget = UNSHIPPED_DISPATCH_STATUSES.has(targetStatus);
         const nowIso = new Date().toISOString();
         const omUpdates = [];
         const withOrders = [];
@@ -3514,6 +3523,7 @@ router.post('/orders-v2/update-status', async (req, res) => {
                 tracking_no: nextTracking,
                 previous_tracking: prevTracking,
                 status: targetStatus,
+                ...(isRedispatchAction ? { action: 'REDISPATCH' } : {}),
                 note: cleanNote,
                 changed_at: nowIso
             });
@@ -3537,10 +3547,10 @@ router.post('/orders-v2/update-status', async (req, res) => {
                 UPDATE orders_master AS om
                 SET dispatch_status = $1::varchar,
                     tracking_no = u.next_tracking,
-                    with_order_no = CASE WHEN $1::varchar IN ('PENDING', 'WAITING') THEN NULL ELSE om.with_order_no END,
+                    with_order_no = CASE WHEN $1::varchar IN ('PENDING', 'PACKED', 'WAITING') THEN NULL ELSE om.with_order_no END,
                     status_note = CASE WHEN $2::text != '' THEN $2::text ELSE om.status_note END,
                     returned_at = CASE WHEN $1::varchar = 'RETURNED' THEN NOW() ELSE om.returned_at END,
-                    redispatched_at = CASE WHEN $1::varchar = 'REDISPATCHED' THEN NOW() ELSE om.redispatched_at END,
+                    redispatched_at = CASE WHEN ($1::varchar = 'REDISPATCHED' OR $6::boolean = TRUE) THEN NOW() ELSE om.redispatched_at END,
                     tracking_history = u.history_json::jsonb
                 FROM unnest($3::int[], $4::varchar[], $5::text[]) AS u(id, next_tracking, history_json)
                 WHERE om.id = u.id
@@ -3549,19 +3559,20 @@ router.post('/orders-v2/update-status', async (req, res) => {
                 cleanNote,
                 omUpdates.map(u => u.id),
                 omUpdates.map(u => u.nextTracking),
-                omUpdates.map(u => u.historyJson)
+                omUpdates.map(u => u.historyJson),
+                isRedispatchAction
             ]);
         }
 
         if (withOrders.length > 0) {
             if (isUnshippedTarget) {
-                const mbStatus = targetStatus === 'WAITING' ? 'Waiting' : 'Pending';
+                const mbStatus = getMainDbUnshippedLabel(targetStatus);
                 await Promise.all([
                     db.query('DELETE FROM order_trackings WHERE UPPER(TRIM(order_no)) = ANY($1::varchar[])', [withOrders]),
                     db.query('DELETE FROM consignment_parcels WHERE UPPER(TRIM(order_no)) = ANY($1::varchar[])', [withOrders]),
                     db.query(`UPDATE main_database SET tracking = '', consignment_id = NULL, delivery_status = $1::varchar WHERE UPPER(TRIM(order_no)) = ANY($2::varchar[])`, [mbStatus, withOrders]),
                     stockManager.syncStockForOrdersBatch({
-                        orders: withOrders.map(o => ({ orderNo: o, nextStatus: targetStatus, note: `Moved back to ${targetStatus}` })),
+                        orders: withOrders.map(o => ({ orderNo: o, nextStatus: targetStatus, note: isRedispatchAction ? 'Redispatched -> PENDING' : `Moved back to ${targetStatus}` })),
                         prefetchedItemsMap
                     })
                 ]);
@@ -3636,7 +3647,7 @@ router.post('/orders-v2/update-status', async (req, res) => {
                     ...childStockOrders
                 ];
                 await stockManager.syncStockForOrdersBatch({ orders: stockOrders, prefetchedItemsMap });
-                if (!isUnshippedStatus) {
+                if (!isUnshippedTarget) {
                     await avgTrackingBot.enqueueOrderNos(stockOrders.map(s => s.orderNo)).catch(() => {});
                 }
             }
@@ -3645,7 +3656,9 @@ router.post('/orders-v2/update-status', async (req, res) => {
         const allOrders = await getOrdersMasterWithTracking();
         return res.json({
             success: true,
-            msg: `Updated ${existingRes.rows.length} order(s) to ${targetStatus}.`,
+            msg: isRedispatchAction
+                ? `Redispatched ${existingRes.rows.length} order(s) directly to PENDING.`
+                : `Updated ${existingRes.rows.length} order(s) to ${targetStatus}.`,
             orders: allOrders.rows
         });
     } catch (err) {
@@ -4218,12 +4231,8 @@ router.get('/indiapost-live-stream', async (req, res) => {
 router.get('/article-report', async (req, res) => {
     try {
         const { getConsignmentSummary, getArticleReport } = require('../config/article_report');
-        const { formatMultiDailyLabel } = require('../config/schedule_helpers');
         await indiaPostBot.ensureSettingsLoaded();
-        const botStatus = {
-            isBotEnabled: indiaPostBot.isBotEnabled,
-            dailyTimesLabel: formatMultiDailyLabel([indiaPostBot.dailyTime1Ist, indiaPostBot.dailyTime2Ist])
-        };
+        const botStatus = indiaPostBot.getDisplayBotStatus();
         const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
         if (req.query.summaryOnly === '1') {
             const summary = await getConsignmentSummary({
@@ -4236,6 +4245,9 @@ router.get('/article-report', async (req, res) => {
         const report = await getArticleReport({
             statusFilter: req.query.status || 'all',
             consignmentFilter: req.query.consignment || 'all',
+            scope: req.query.scope || '',
+            stateFilter: req.query.state || '',
+            hotspotFilter: req.query.hotspot || '',
             search: req.query.search || '',
             forceRefresh
         });
@@ -4263,7 +4275,36 @@ router.get('/article-report/latest-delivered', async (req, res) => {
 
 router.get('/article-report/export-csv', async (req, res) => {
     try {
-        const { getArticleReport, getLatestDelivered } = require('../config/article_report');
+        const { getArticleReport, getLatestDelivered, getStatePerformanceReport } = require('../config/article_report');
+        const csvCell = (val) => {
+            let s = String(val ?? '').replace(/\r?\n/g, ' ');
+            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+            return '"' + s.replace(/"/g, '""') + '"';
+        };
+        const exportType = String(req.query.exportType || '').trim().toLowerCase();
+        if (exportType === 'states') {
+            const stateData = await getStatePerformanceReport({ forceRefresh: req.query.refresh === '1' });
+            const states = stateData.performanceReport?.states || [];
+            const headers = [
+                'State', 'Total Orders', 'Delivered', 'Active', 'Returned (RTO)', 'Pending',
+                'Stuck / Issue', 'Delivery %', 'RTO %', 'Avg Delivery Days', 'Min Days', 'Max Days', 'Avg Dispatch Days'
+            ];
+            const lines = [headers.map(csvCell).join(',')];
+            for (const s of states) {
+                lines.push([
+                    s.stateName, s.totalOrders, s.deliveredCount, s.activeCount, s.returnedCount, s.pendingCount,
+                    s.stuckCount, s.deliveryPct + '%', s.rtoPct + '%',
+                    s.avgDeliveryDays ?? '', s.minDeliveryDays ?? '', s.maxDeliveryDays ?? '', s.avgDispatchDays ?? ''
+                ].map(csvCell).join(','));
+            }
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Disposition', 'attachment; filename="avira-state-delivery-report.csv"');
+            return res.send('\uFEFF' + lines.join('\r\n'));
+        }
+
+        const scope = String(req.query.scope || '').trim().toLowerCase();
+        const stateFilter = String(req.query.state || '').trim();
+        const hotspotFilter = String(req.query.hotspot || '').trim();
         let exportRows = [];
         if (req.query.latestDelivered === '1') {
             const latest = await getLatestDelivered({
@@ -4276,19 +4317,18 @@ router.get('/article-report/export-csv', async (req, res) => {
             const report = await getArticleReport({
                 statusFilter: req.query.status || 'all',
                 consignmentFilter: req.query.consignment || 'all',
+                scope,
+                stateFilter,
+                hotspotFilter,
                 search: req.query.search || ''
             });
             exportRows = report.articles || [];
         }
-        const csvCell = (val) => {
-            let s = String(val ?? '').replace(/\r?\n/g, ' ');
-            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-            return '"' + s.replace(/"/g, '""') + '"';
-        };
         const headers = [
             'Order No', 'Order Date', 'Consignment No', 'Consignment Title', 'Member ID', 'Customer Name', 'Mobile',
-            'Barcode', 'Dispatch Status', 'Avira Status', 'India Post Status',
-            'Booked Date', 'Delivery Date', 'Destination', 'Latest Event', 'Skipped By Bot', 'Synced At (IST)'
+            'State', 'City', 'Pincode', 'Barcode', 'Dispatch Status', 'Avira Status', 'India Post Status',
+            'Booked Date', 'Delivery Date', 'Transit Days', 'Dispatch Days', 'Active Age Days', 'Idle Days',
+            'Destination', 'Latest Event', 'Skipped By Bot', 'Synced At (IST)'
         ];
         const lines = [headers.map(csvCell).join(',')];
         for (const row of exportRows) {
@@ -4297,15 +4337,22 @@ router.get('/article-report/export-csv', async (req, res) => {
                 : '';
             lines.push([
                 row.order_no, row.order_date, row.consignment_no, row.consignment_title, row.member_id, row.name, row.mobile,
-                row.barcode, row.dispatch_status, row.avg_status, row.status_label,
-                row.booked_date, row.delivery_date, row.destination, row.latest_event,
-                row.skipped_by_bot ? 'Delivered (Skipped)' : 'Active Tracking',
+                row.state, row.city, row.pincode, row.barcode, row.dispatch_status, row.avg_status, row.status_label,
+                row.booked_date, row.delivery_date, row.transit_days ?? '', row.dispatch_days ?? '',
+                row.booked_age_days ?? '', row.idle_days ?? '',
+                row.destination, row.latest_event,
+                row.skipped_by_bot ? 'Delivered 7d+ (Skipped)' : (row.is_delivered ? 'Delivered <=7d (7d Monitor)' : 'Active Tracking'),
                 syncedIst
             ].map(csvCell).join(','));
         }
-        const fileName = req.query.latestDelivered === '1'
-            ? 'avira-latest-delivered.csv'
-            : 'avira-article-report.csv';
+        let fileName = 'avira-article-report.csv';
+        if (req.query.latestDelivered === '1') fileName = 'avira-latest-delivered.csv';
+        else if (scope === 'today_delivered') fileName = 'avira-today-delivered.csv';
+        else if (scope === 'today_expected') fileName = 'avira-today-expected-delivered.csv';
+        else if (scope === 'stuck_active') fileName = 'avira-stuck-parcels.csv';
+        else if (scope.startsWith('speed_') || scope.startsWith('aging_')) fileName = `avira-${scope.replace(/_/g, '-')}.csv`;
+        else if (scope === 'state' && stateFilter) fileName = `avira-state-${stateFilter.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+        else if (scope === 'hotspot' && hotspotFilter) fileName = `avira-hotspot-${hotspotFilter.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
         return res.send('\uFEFF' + lines.join('\r\n'));

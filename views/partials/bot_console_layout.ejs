@@ -9,7 +9,8 @@
         : Boolean(st.isBotEnabled);
     const isRunningNow = Boolean(st.isRunning || st.isSyncing || st.isPushing);
     const currentInterval = Number(st.syncIntervalMinutes || cfg.defaultInterval || 5);
-    const scheduleMode = st.scheduleMode || (cfg.supportsTwiceDailySchedule ? 'twice_daily' : (cfg.supportsDailySchedule ? 'daily_time' : 'interval'));
+    const scheduleMode = st.scheduleMode || cfg.defaultScheduleMode || (cfg.supportsTwiceDailySchedule ? 'twice_daily' : (cfg.supportsDailySchedule ? 'daily_time' : 'interval'));
+    const formatIntervalShort = (mins) => (mins >= 60 && mins % 60 === 0 ? `Every ${mins / 60} ${mins === 60 ? 'Hour' : 'Hours'}` : `Every ${mins} min${mins === 1 ? '' : 's'}`);
     const dailyTimeIst = st.dailyTimeIst || cfg.defaultDailyTime || '22:00';
     const dailyTimeLabel = st.dailyTimeLabel || (dailyTimeIst === '22:00' ? '10:00 PM IST' : dailyTimeIst + ' IST');
     const dailyTime1Ist = st.dailyTime1Ist || cfg.defaultDailyTime1 || '10:00';
@@ -356,13 +357,13 @@
                 <article class="corp-card p-4 space-y-1.5">
                     <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">Configured Timing</span>
                     <div class="flex items-baseline gap-2">
-                        <p id="kpiIntervalValue" class="text-lg font-black text-slate-900 tabular-nums"><%= isTwiceDailyMode ? ('Twice Daily · ' + dailyTimesLabel) : (isDailyMode ? ('Daily at ' + dailyTimeLabel) : ('Every ' + currentInterval + ' min' + (currentInterval === 1 ? '' : 's'))) %></p>
+                        <p id="kpiIntervalValue" class="text-lg font-black text-slate-900 tabular-nums"><%= isTwiceDailyMode ? ('Twice Daily · ' + dailyTimesLabel) : (isDailyMode ? ('Daily at ' + dailyTimeLabel) : formatIntervalShort(currentInterval)) %></p>
                     </div>
                     <p id="kpiTimingSubtext" class="text-[11px] text-slate-500 font-medium">
                         <% if (quietWindow) { %>
                             Night off: <strong class="text-slate-700"><%= quietWindow %></strong>
                         <% } else if (isTwiceDailyMode) { %>
-                            Twice daily (<strong class="text-slate-700"><%= dailyTimesLabel %></strong>) · Skips Delivered
+                            Twice daily (<strong class="text-slate-700"><%= dailyTimesLabel %></strong>) · Skips 7d+ Delivered
                         <% } else if (isDailyMode) { %>
                             Runs automatically everyday at <strong class="text-slate-700"><%= dailyTimeLabel %></strong>
                         <% } else { %>
@@ -409,7 +410,7 @@
                                     <span>Timing &amp; Schedule Control</span>
                                 </h2>
                                 <p class="text-[11px] text-slate-500 mt-0.5">
-                                    <%= cfg.supportsTwiceDailySchedule ? 'Set 2 daily IST run times (skips Delivered) or interval.' : (cfg.supportsDailySchedule ? 'Set fixed daily IST schedule or switch to minute intervals.' : 'Select a preset or set exact interval in minutes.') %>
+                                    <%= cfg.supportsTwiceDailySchedule ? 'Set 2 daily IST run times (skips 7d+ Delivered) or interval.' : (cfg.supportsDailySchedule ? 'Set fixed daily IST schedule or switch to minute intervals.' : 'Select a preset or set exact interval in minutes.') %>
                                 </p>
                             </div>
                         </div>
@@ -694,11 +695,11 @@
                                     <dd id="opIpWallet" class="text-sm font-black text-emerald-700 font-mono mt-0.5 tabular-nums"><%= st.walletBalance || '—' %></dd>
                                 </div>
                                 <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Delivered (Skipped)</dt>
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Delivered (7d+ Skipped)</dt>
                                     <dd id="opIpDelivered" class="text-base font-black text-emerald-700 font-mono mt-0.5 tabular-nums"><%= st.deliveredCount || 0 %></dd>
                                 </div>
                                 <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Active to Track</dt>
+                                    <dt class="text-[10px] font-bold uppercase text-slate-400">Active + 7d Monitor</dt>
                                     <dd id="opIpInTransit" class="text-base font-black text-blue-700 font-mono mt-0.5 tabular-nums"><%= st.inTransitCount || 0 %></dd>
                                 </div>
                             </dl>
@@ -1018,11 +1019,15 @@
                 const twiceLabel = botState.dailyTimesLabel || '10:00 AM & 8:00 PM IST';
                 document.getElementById('kpiIntervalValue').textContent = isTwiceDaily
                     ? `Twice Daily · ${twiceLabel}`
-                    : (isDaily ? `Daily at ${dailyLabel}` : `Every ${intervalMins} min${intervalMins === 1 ? '' : 's'}`);
+                    : (isDaily
+                        ? `Daily at ${dailyLabel}`
+                        : (intervalMins >= 60 && intervalMins % 60 === 0
+                            ? `Every ${intervalMins / 60} ${intervalMins === 60 ? 'Hour' : 'Hours'}`
+                            : `Every ${intervalMins} min${intervalMins === 1 ? '' : 's'}`));
                 const timingSub = document.getElementById('kpiTimingSubtext');
                 if (timingSub && !botState.quietHoursWindow) {
                     timingSub.innerHTML = isTwiceDaily
-                        ? `Twice daily (<strong class="text-slate-700">${escapeHtml(twiceLabel)}</strong>) · Skips Delivered`
+                        ? `Twice daily (<strong class="text-slate-700">${escapeHtml(twiceLabel)}</strong>) · Skips 7d+ Delivered`
                         : (isDaily
                             ? `Runs automatically everyday at <strong class="text-slate-700">${escapeHtml(dailyLabel)}</strong>`
                             : 'Persisted in PostgreSQL <code class="font-mono text-[10px] bg-slate-100 px-1 py-0.5 rounded">bot_settings</code>');
