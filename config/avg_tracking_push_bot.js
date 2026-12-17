@@ -94,7 +94,7 @@ function resolvePushPayloadForOrder(row, existingAvgStatus = '') {
     }
 
     const ipRaw = String(row?.india_post_status || '').trim().toLowerCase();
-    const indiaPostDelivered = ipRaw.includes('delivered') && !/(undeliver|non.?deliver|not deliver)/.test(ipRaw);
+    const indiaPostDelivered = ipRaw.includes('delivered') && !/(undeliver|non.?deliver|not deliver|return|rto)/.test(ipRaw);
     let targetStatus = 'SHIPPED';
     if (dispatchStatus === 'RETURNED') {
         targetStatus = 'RETURNED';
@@ -493,6 +493,8 @@ class AviraTrackingPushBot {
                       AND LOWER(COALESCE(om.india_post_status, '')) NOT LIKE '%undeliver%'
                       AND LOWER(COALESCE(om.india_post_status, '')) NOT LIKE '%non%deliver%'
                       AND LOWER(COALESCE(om.india_post_status, '')) NOT LIKE '%not deliver%'
+                      AND LOWER(COALESCE(om.india_post_status, '')) NOT LIKE '%return%'
+                      AND LOWER(COALESCE(om.india_post_status, '')) NOT LIKE '%rto%'
                   )
               )
             ORDER BY om.id DESC
@@ -654,6 +656,7 @@ class AviraTrackingPushBot {
         const aviraHtml = await this.fetchPageWithJar('/AVGControl/orders?status=ALL&size=all');
         const { formMapByOrderNo, formMapByAvgId } = parseOrderFormsFromHtml(aviraHtml);
         const targets = [];
+        const alreadyTerminalSyncs = [];
 
         for (const row of localRes.rows) {
             const cleanOrd = String(row.order_no || '').trim().toUpperCase();
@@ -661,12 +664,27 @@ class AviraTrackingPushBot {
             const formMeta = formMapByOrderNo.get(cleanOrd) || formMapByAvgId.get(String(row.avg_order_id || ''));
             if (!formMeta) continue;
             const aviraSt = String(formMeta.currentStatus || '').trim().toUpperCase();
-            if (['DELIVERED', 'CANCELLED', 'RETURNED'].includes(aviraSt)) continue;
+            if (['DELIVERED', 'CANCELLED', 'RETURNED'].includes(aviraSt)) {
+                alreadyTerminalSyncs.push({ cleanOrd, aviraSt });
+                continue;
+            }
 
             const plan = resolvePushPayloadForOrder({ ...row, india_post_status: 'Delivered' }, formMeta.currentStatus);
             if (!plan.shouldPush) continue;
             plan.targetStatus = 'DELIVERED';
             targets.push({ row, cleanOrd, formMeta, plan });
+        }
+
+        if (alreadyTerminalSyncs.length > 0) {
+            await pool.query(`
+                UPDATE orders_master AS om
+                SET avg_status = u.status
+                FROM unnest($1::varchar[], $2::varchar[]) AS u(order_no, status)
+                WHERE UPPER(TRIM(om.order_no)) = u.order_no
+            `, [
+                alreadyTerminalSyncs.map((s) => s.cleanOrd),
+                alreadyTerminalSyncs.map((s) => s.aviraSt)
+            ]).catch(() => {});
         }
 
         if (targets.length === 0) {

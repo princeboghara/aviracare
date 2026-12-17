@@ -349,8 +349,10 @@ function normalizeIndiaPostJourney(journey) {
     let status = 'In Transit';
     if (/return|rto/.test(combined)) {
         status = 'Returned';
-    } else if (evCombined && /undeliver|non.?deliver|not deliver|redirect|missent|refused|insufficient|door lock|on hold|\bhold\b/.test(evCombined)) {
+    } else if (evCombined && /undeliver|non.?deliver|not deliver|redirect|missent|refused|unclaimed|insufficient|door lock|on hold|\bhold\b|no such person|left without|recall/.test(evCombined)) {
         status = /hold/.test(evCombined) ? 'On Hold' : 'In Transit';
+    } else if (/out for delivery/.test(evCombined)) {
+        status = 'Out for Delivery';
     } else if (/\bdelivered\b/.test(combined) && !/non.?deliver|undeliver|not deliver/.test(combined)) {
         status = 'Delivered';
     } else if (/out for delivery/.test(combined)) {
@@ -364,8 +366,12 @@ function normalizeIndiaPostJourney(journey) {
     }
 
     const bookedDate = formatIndiaPostDate(rawBooked);
+    const deliveredEvent = events.find((ev) => {
+        const txt = `${ev?.status || ''} ${ev?.note || ''}`.toLowerCase();
+        return /\bdelivered\b/.test(txt) && !/non.?deliver|undeliver|not deliver|return|rto/.test(txt);
+    });
     const deliveryDate = status === 'Delivered'
-        ? (formatIndiaPostDate(journey?.expected) || formatIndiaPostDate(evDate))
+        ? (formatIndiaPostDate(deliveredEvent?.date) || formatIndiaPostDate(evDate) || formatIndiaPostDate(journey?.expected))
         : null;
 
     const rawTo = String(journey?.to || '').trim();
@@ -1024,10 +1030,10 @@ class IndiaPostPortalBot {
                                 THEN TO_DATE(TRIM(deliv_date), 'DD Mon YYYY')
                                 ELSE NULL
                             END,
-                            (synced_at AT TIME ZONE 'Asia/Kolkata')::date
+                            ((synced_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date
                         ) AS eff_deliv_date
                     FROM status_sources
-                    ORDER BY trk, src_prio ASC, COALESCE(synced_at, TIMESTAMP '1970-01-01') DESC, src_ord DESC
+                    ORDER BY trk, COALESCE(synced_at, TIMESTAMP '1970-01-01') DESC, src_prio ASC, src_ord DESC
                 )
                 SELECT bk.trk, COALESCE(ls.is_delivered, FALSE) AS was_delivered
                 FROM barcode_keys bk
@@ -1466,11 +1472,11 @@ class IndiaPostPortalBot {
                             THEN TO_DATE(TRIM(deliv_date), 'DD Mon YYYY')
                             ELSE NULL
                         END,
-                        (synced_at AT TIME ZONE 'Asia/Kolkata')::date
+                        ((synced_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date
                     ) AS eff_deliv_date
                 FROM all_src
                 WHERE trk ~ '^[A-Z]{2}[0-9]{9}[A-Z]{2}$'
-                ORDER BY trk, src_prio ASC, COALESCE(synced_at, TIMESTAMP '1970-01-01') DESC, src_ord DESC
+                ORDER BY trk, COALESCE(synced_at, TIMESTAMP '1970-01-01') DESC, src_prio ASC, src_ord DESC
             )
             SELECT
                 COUNT(*)::int AS total_barcodes,

@@ -4602,6 +4602,7 @@ router.post('/upload-tracking-excel', memoryUpload.single('trackingFile'), async
         let deliveredCount = 0;
         let inTransitCount = 0;
         let dispatchedCount = 0;
+        const deliveredBarcodes = [];
         const updatedSamples = [];
 
         for (let r = headerRowNumber + 1; r <= worksheet.rowCount; r++) {
@@ -4636,20 +4637,29 @@ router.post('/upload-tracking-excel', memoryUpload.single('trackingFile'), async
             const statusLower = statusStr.toLowerCase();
             const eventLower = eventStr.toLowerCase();
 
+            const combinedLower = `${statusLower} ${eventLower}`;
+
             // 1. Resolve Standard Delivery Status
             let finalStatus = 'In Transit';
-            if (eventLower.includes('returned') || statusLower.includes('returned')) {
+            if (/return|rto/.test(combinedLower)) {
                 finalStatus = 'Returned';
-            } else if (statusLower.includes('delivered') || eventLower.includes('delivered')) {
+            } else if (/undeliver|non.?deliver|not deliver|redirect|missent|refused|unclaimed|insufficient|door lock|on hold|\bhold\b/.test(eventLower)) {
+                finalStatus = eventLower.includes('hold') ? 'On Hold' : 'In Transit';
+                inTransitCount++;
+            } else if (eventLower.includes('out for delivery')) {
+                finalStatus = 'Out for Delivery';
+                inTransitCount++;
+            } else if (/\bdelivered\b/.test(combinedLower) && !/non.?deliver|undeliver|not deliver/.test(combinedLower)) {
                 finalStatus = 'Delivered';
                 deliveredCount++;
-            } else if (eventLower.includes('out for delivery') || statusLower.includes('out for delivery')) {
+                deliveredBarcodes.push(trackingNo);
+            } else if (statusLower.includes('out for delivery')) {
                 finalStatus = 'Out for Delivery';
                 inTransitCount++;
             } else if (eventLower === 'dispatched' || statusLower === 'dispatched') {
                 finalStatus = 'Item Dispatched';
                 dispatchedCount++;
-            } else if (eventLower.includes('hold') || statusLower.includes('hold')) {
+            } else if (combinedLower.includes('hold')) {
                 finalStatus = 'On Hold';
                 inTransitCount++;
             } else if (bookedStr === '01 Jan 1' && !eventStr) {
@@ -4662,9 +4672,10 @@ router.post('/upload-tracking-excel', memoryUpload.single('trackingFile'), async
                 inTransitCount++;
             }
 
-            // 2. Delivery Date (only when Delivered)
+            // 2. Delivery Date (only when Delivered; clear stale date when flipped away)
+            const isExcelDelivered = finalStatus === 'Delivered';
             let deliveryDate = null;
-            if (finalStatus === 'Delivered') {
+            if (isExcelDelivered) {
                 deliveryDate = formatIndiaPostDate(rawEventDate);
             }
 
@@ -4687,22 +4698,46 @@ router.post('/upload-tracking-excel', memoryUpload.single('trackingFile'), async
                 UPDATE main_database
                 SET 
                     delivery_status = COALESCE($1, delivery_status),
-                    delivery_date = COALESCE($2, delivery_date),
+                    delivery_date = CASE
+                        WHEN $6::boolean THEN COALESCE(NULLIF($2, ''), NULLIF(delivery_date, ''), TO_CHAR((NOW() AT TIME ZONE 'Asia/Kolkata')::date, 'DD Mon YYYY'))
+                        WHEN $1::varchar != 'Pending' THEN ''
+                        ELSE delivery_date
+                    END,
                     destination = COALESCE($3, destination),
                     booked_date = COALESCE($4, booked_date),
                     last_sync_time = NOW()
                 WHERE UPPER(TRIM(tracking)) = $5
                 RETURNING sr_no, tracking, delivery_status, delivery_date, destination
-            `, [finalStatus, deliveryDate, destination, bookedDate, trackingNo]);
+            `, [finalStatus, deliveryDate, destination, bookedDate, trackingNo, isExcelDelivered]);
 
-            if (updateRes.rowCount > 0) {
-                updatedCount += updateRes.rowCount;
+            // Sync orders_master too so India Post bot 7d window and Article Report stay consistent
+            const eventSummary = [eventStr || finalStatus, destCandidate || locCandidate, formatIndiaPostDate(rawEventDate)].filter(Boolean).join(' · ');
+            const omExcelRes = await db.query(`
+                UPDATE orders_master AS om
+                SET
+                    india_post_status = $1::varchar,
+                    india_post_event = COALESCE(NULLIF($2::text, ''), om.india_post_event),
+                    india_post_destination = COALESCE(NULLIF($3::varchar, ''), om.india_post_destination),
+                    india_post_booked_date = COALESCE(NULLIF($4::varchar, ''), om.india_post_booked_date),
+                    india_post_delivery_date = CASE
+                        WHEN $6::boolean THEN COALESCE(NULLIF($5::varchar, ''), NULLIF(om.india_post_delivery_date, ''), TO_CHAR((NOW() AT TIME ZONE 'Asia/Kolkata')::date, 'DD Mon YYYY'))
+                        WHEN $1::varchar != 'Pending' THEN NULL
+                        ELSE om.india_post_delivery_date
+                    END,
+                    india_post_synced_at = NOW()
+                WHERE UPPER(TRIM(COALESCE(om.tracking_no, ''))) = $7::varchar
+                   OR (UPPER(COALESCE(om.tracking_no, '')) LIKE 'WITH%' AND UPPER(COALESCE((regexp_match(om.tracking_no, '\\(([A-Za-z0-9]+)\\)'))[1], '')) = $7::varchar)
+            `, [finalStatus, eventSummary, destination || '', bookedDate || '', deliveryDate || '', isExcelDelivered, trackingNo]).catch(() => ({ rowCount: 0 }));
+
+            if (updateRes.rowCount > 0 || omExcelRes.rowCount > 0) {
+                updatedCount += Math.max(updateRes.rowCount || 0, omExcelRes.rowCount || 0);
                 if (updatedSamples.length < 6) {
+                    const rowView = updateRes.rows[0] || {};
                     updatedSamples.push({
                         tracking: trackingNo,
-                        status: updateRes.rows[0].delivery_status,
-                        deliveryDate: updateRes.rows[0].delivery_date || '-',
-                        destination: updateRes.rows[0].destination || '-'
+                        status: rowView.delivery_status || finalStatus,
+                        deliveryDate: rowView.delivery_date || deliveryDate || '-',
+                        destination: rowView.destination || destination || '-'
                     });
                 }
 
@@ -4720,13 +4755,30 @@ router.post('/upload-tracking-excel', memoryUpload.single('trackingFile'), async
             }
         }
 
+        try {
+            const { invalidateArticleReportCache } = require('../config/article_report');
+            invalidateArticleReportCache();
+        } catch (e) {}
+
+        let aviraDeliveredUpdated = 0;
+        if (deliveredBarcodes.length > 0) {
+            try {
+                const avgRes = await avgTrackingBot.syncDeliveredOrdersToAviraByTracking(deliveredBarcodes);
+                aviraDeliveredUpdated = avgRes?.updatedCount || 0;
+            } catch (avgErr) {
+                console.warn('India Post Excel -> Avira Delivered sync warning:', avgErr.message);
+            }
+        }
+
+        const aviraNote = aviraDeliveredUpdated > 0 ? `, ${aviraDeliveredUpdated} marked DELIVERED on Avira Global` : '';
         return res.json({
             success: true,
-            msg: `India Post Tracking file imported successfully: ${updatedCount} parcels updated (${deliveredCount} Delivered, ${dispatchedCount} Dispatched, ${inTransitCount} In-Transit).`,
+            msg: `India Post Tracking file imported successfully: ${updatedCount} parcels updated (${deliveredCount} Delivered${aviraNote}, ${dispatchedCount} Dispatched, ${inTransitCount} In-Transit).`,
             totalProcessed,
             updatedCount,
             notFoundCount,
             deliveredCount,
+            aviraDeliveredUpdated,
             samples: updatedSamples
         });
 
