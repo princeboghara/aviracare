@@ -4,9 +4,9 @@
  * Avira Global (/AVGControl/orders/{avg_order_id}).
  *
  * Safety & Control:
- * - Starts PAUSED (isBotEnabled = false) by default until the admin explicitly enables it.
- * - Leaves Avira Global PENDING / CONFIRMED statuses untouched (managed manually before PACKED).
- * - Promotes PACKED -> SHIPPED (with courier & tracking) and PACKED / SHIPPED -> DELIVERED.
+ * - Leaves Avira Global PENDING status untouched (managed manually before CONFIRMED / PACKED).
+ * - Updates tracking & promotes CONFIRMED / PACKED -> SHIPPED (with courier & tracking) once a tracking number arrives,
+ *   and CONFIRMED / PACKED / SHIPPED -> DELIVERED once delivered (or Shop Pickup).
  * - Preserves already-DELIVERED / CANCELLED / RETURNED statuses on Avira Global so orders are never downgraded.
  * - Extracts clean courier barcodes from "WITH ORD-... (<barcode>)" linked orders.
  */
@@ -16,7 +16,7 @@ const pool = db.pool || db;
 const logger = require('./logger');
 const { loadBotSettings, saveBotSetting } = require('./bot_settings');
 const orderSyncBot = require('./order_sync');
-const { decodeHtmlEntities } = require('./order_details_parser');
+const { decodeHtmlEntities, extractSelectedOrderStatus } = require('./order_details_parser');
 const {
     normalizeDailyTimeHHMM,
     formatDailyTimeLabel,
@@ -32,9 +32,10 @@ const PENDING_AUDIT_TTL_MS = 2 * 60 * 1000;
 
 /**
  * Extracts clean courier tracking, courier label, and target status from an orders_master row.
- * Manual Stage Rule:
- * - Only promotes orders whose live Avira Global status has already reached PACKED (or SHIPPED -> DELIVERED).
- * - Never overwrites PENDING or CONFIRMED orders on Avira Global.
+ * Stage Rule:
+ * - Promotes orders whose live Avira Global status is CONFIRMED or PACKED -> SHIPPED when a tracking number is assigned
+ *   (and CONFIRMED / PACKED / SHIPPED -> DELIVERED once delivered or Shop Pickup).
+ * - Never overwrites PENDING orders on Avira Global, and protects DELIVERED / CANCELLED / RETURNED.
  */
 function resolvePushPayloadForOrder(row, existingAvgStatus = '') {
     const dispatchStatus = String(row?.dispatch_status || '').trim().toUpperCase();
@@ -45,13 +46,13 @@ function resolvePushPayloadForOrder(row, existingAvgStatus = '') {
         return { shouldPush: false, reason: 'unshipped-status' };
     }
 
-    // Strict workflow boundary: admin handles PENDING -> CONFIRMED -> PACKED manually on Avira Global.
-    // Bot only promotes PACKED -> SHIPPED -> DELIVERED (and protects DELIVERED / CANCELLED / RETURNED).
-    const botAllowedAvgStatuses = ['PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURNED'];
+    // Admin handles PENDING -> CONFIRMED / PACKED on Avira Global.
+    // Bot updates tracking & promotes both CONFIRMED and PACKED -> SHIPPED -> DELIVERED (and protects DELIVERED / CANCELLED / RETURNED).
+    const botAllowedAvgStatuses = ['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURNED'];
     if (!botAllowedAvgStatuses.includes(avgStatus)) {
         return {
             shouldPush: false,
-            reason: 'awaiting-manual-packed',
+            reason: 'awaiting-manual-confirmed-or-packed',
             currentStatus: avgStatus || 'UNKNOWN'
         };
     }
@@ -135,11 +136,7 @@ function parseOrderFormsFromHtml(html) {
             return valM ? decodeHtmlEntities((valM[1] ?? valM[2]) || '') : '';
         };
 
-        const selectMatch = formHtml.match(/<select[^>]*name=["']status["'][^>]*>([\s\S]*?)<\/select>/i);
-        const selectHtml = selectMatch ? selectMatch[1] : formHtml;
-        const selectedOptionTag = selectHtml.match(/<option\b[^>]*\bselected\b[^>]*>/i)?.[0] || '';
-        const selectedValMatch = selectedOptionTag.match(/\bvalue=(?:"([^"]*)"|'([^']*)')/i);
-        const currentStatus = selectedValMatch ? (selectedValMatch[1] ?? selectedValMatch[2] ?? '').trim().toUpperCase() : '';
+        const currentStatus = extractSelectedOrderStatus(formHtml);
 
         const parsed = {
             avgOrderId,
@@ -457,7 +454,7 @@ class AviraTrackingPushBot {
 
             const plan = resolvePushPayloadForOrder(row, formMeta.currentStatus);
             if (!plan.shouldPush) {
-                if (plan.reason === 'awaiting-manual-packed') {
+                if (plan.reason === 'awaiting-manual-confirmed-or-packed' || plan.reason === 'awaiting-manual-packed') {
                     awaitingPackedCount++;
                 }
                 continue;
@@ -489,7 +486,7 @@ class AviraTrackingPushBot {
                 ON (om.with_order_no IS NOT NULL AND TRIM(om.with_order_no) != '' AND UPPER(TRIM(parent_om.order_no)) = UPPER(TRIM(om.with_order_no)))
             WHERE COALESCE(UPPER(TRIM(om.dispatch_status)), 'PENDING') IN ('DISPATCHED', 'REDISPATCHED', 'SHOPPY', 'RETURNED')
               AND (
-                  UPPER(TRIM(COALESCE(om.avg_status, ''))) = 'PACKED'
+                  UPPER(TRIM(COALESCE(om.avg_status, ''))) IN ('CONFIRMED', 'PACKED')
                   OR (
                       UPPER(TRIM(COALESCE(om.avg_status, ''))) = 'SHIPPED'
                       AND LOWER(COALESCE(om.india_post_status, '')) LIKE '%delivered%'

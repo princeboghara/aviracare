@@ -40,6 +40,17 @@ function extractInputValue(block, fieldName) {
 }
 
 /**
+ * Extracts the selected value from <select name="status">...</select> in an Avira order row/form.
+ */
+function extractSelectedOrderStatus(htmlSnippet) {
+    const selectMatch = String(htmlSnippet || '').match(/<select[^>]*name=["']status["'][^>]*>([\s\S]*?)<\/select>/i);
+    const selectHtml = selectMatch ? selectMatch[1] : String(htmlSnippet || '');
+    const selectedOptionTag = selectHtml.match(/<option\b[^>]*\bselected\b[^>]*>/i)?.[0] || '';
+    const selectedValMatch = selectedOptionTag.match(/\bvalue=(?:"([^"]*)"|'([^']*)')/i);
+    return selectedValMatch ? (selectedValMatch[1] ?? selectedValMatch[2] ?? '').trim().toUpperCase() : '';
+}
+
+/**
  * Parses rows from /AVGControl/orders?status=ALL&size=all into structured order records.
  * Retains orders on or after 1 September 2026 (same protocol as v1).
  */
@@ -99,14 +110,16 @@ function parseOrdersTableRows(html) {
             const pv = numValues[0] || '0';
             const amount = numValues[1] || '0';
 
-            // Pills: Order Type, Payment Status, Portal Order Status
+            const formStatus = extractSelectedOrderStatus(row);
+
+            // Pills: Order Type (+ optional Consistency tag), Payment Status, Portal Order Status
             const pills = [...row.matchAll(/<span class="av-pill[^"]*">([\s\S]*?)<\/span>/gi)]
                 .map(m => stripTags(m[1]).toUpperCase())
                 .filter(Boolean);
 
             const orderType = pills[0] || '';
-            const avgPaymentStatus = pills[1] || '';
-            const avgStatus = pills[2] || '';
+            const avgPaymentStatus = pills.length >= 2 ? pills[pills.length - 2] : (pills[1] || '');
+            const avgStatus = formStatus || (pills.length >= 3 ? pills[pills.length - 1] : '');
 
             parsedOrders.push({
                 order_no: orderNo,
@@ -272,6 +285,7 @@ function rewriteLabelSlipHtml(html, { backUrl = '/admin/orders/pending', autopri
 
 module.exports = {
     decodeHtmlEntities,
+    extractSelectedOrderStatus,
     stripTags,
     parseOrdersTableRows,
     parsePrintBillsHtml,
