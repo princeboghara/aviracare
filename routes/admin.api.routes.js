@@ -12,6 +12,7 @@ const orderSyncBot = require('../config/order_sync');
 const avgTrackingBot = require('../config/avg_tracking_push_bot');
 const analysisBot = require('../config/analysis_bot');
 const indiaPostBot = require('../config/indiapost_bot');
+const { buildIndiaPostDispatchWorkbook, decodeBasicHtmlEntities } = require('../config/indiapost_excel');
 const stockManager = require('../config/stock_manager');
 const logger = require('../config/logger');
 
@@ -312,23 +313,6 @@ async function propagateTrackingToWithOrders(parentOrderNo, trackingNo, parentSt
         [{ orderNo: parentOrderNo, trackingNo, status: parentStatus }],
         opts
     );
-}
-
-/**
- * Decodes common HTML entities (&amp;, &#x2B;, &#39;, etc.) and collapses extra spaces.
- */
-function decodeBasicHtmlEntities(value) {
-    if (value === null || value === undefined) return '';
-    return String(value)
-        .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-        .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;|&apos;/g, "'")
-        .replace(/\s+/g, ' ')
-        .trim();
 }
 
 /**
@@ -1413,108 +1397,19 @@ router.post('/save-consignment-batch', async (req, res) => {
 // 📊 11. Export India Post Dispatch Excel
 router.get('/export-excel', async (req, res) => {
     try {
-        const result = await db.query('SELECT * FROM pending_entries ORDER BY id DESC');
-        const dbEntries = result.rows;
+        const result = await db.query(`
+            SELECT pe.*, COALESCE(c.consignment_no, '') AS consignment_no
+            FROM pending_entries pe
+            LEFT JOIN consignments c ON c.id = pe.consignment_id
+            ORDER BY pe.id DESC
+        `);
+        const workbook = await buildIndiaPostDispatchWorkbook(result.rows);
 
-        const workbook = new ExcelJS.Workbook();
-        const sheet = workbook.addWorksheet('ArticleDetails');
-
-        sheet.columns = [
-            { header: 'ARTICLE SERIAL NUMBER', key: 'sn' },
-            { header: 'BARCODE NO india post', key: 'tracking' },
-            { header: 'delhivary', key: 'blank1' },
-            { header: 'PHYSICAL WEIGHT', key: 'weight' },
-            { header: 'SHAPE OF ARTICLE', key: 'shape' },
-            { header: 'LENGTH', key: 'length' },
-            { header: 'BREADTH/DIAMETER', key: 'breadth' },
-            { header: 'HEIGHT', key: 'height' },
-            { header: 'PRIORITY FLAG', key: 'priority' },
-            { header: 'DELIVERY INSTRUCTION', key: 'del_inst' },
-            { header: 'INSTRUCTION RTS', key: 'rts' },
-            { header: 'SENDER NAME', key: 's_name' },
-            { header: 'SENDER ADD LINE 1', key: 's_add1' },
-            { header: 'SENDER ADD LINE 2', key: 's_add2' },
-            { header: 'SENDER ADD LINE 3', key: 's_add3' },
-            { header: 'SENDER CITY', key: 's_city' },
-            { header: 'SENDER STATE/UT', key: 's_state' },
-            { header: 'SENDER PINCODE', key: 's_pin' },
-            { header: 'SENDER EMAIL ID', key: 's_email' },
-            { header: 'RECEIVER NAME', key: 'r_name' },
-            { header: 'RECEIVER ADD LINE 1', key: 'r_add1' },
-            { header: 'RECEIVER ADD LINE 2', key: 'r_add2' },
-            { header: 'RECEIVER ADD LINE 3', key: 'r_add3' },
-            { header: 'RECEIVER CITY', key: 'r_city' },
-            { header: 'RECEIVER STATE/UT', key: 'r_state' },
-            { header: 'RECEIVER PINCODE', key: 'r_pin' },
-            { header: 'RECEIVER EMAILID', key: 'r_email' },
-            { header: 'SENDER MOBILE NO', key: 's_mobile' },
-            { header: 'RECEIVER MOBILE NO', key: 'r_mobile' },
-            { header: 'CODR/COD', key: 'cod' },
-            { header: 'VALUE FOR CODR/COD', key: 'cod_val' },
-            { header: 'ACK', key: 'ack' },
-            { header: 'PREPAYMENT CODE', key: 'prep_code' },
-            { header: 'VALUE OF PREPAYMENT', key: 'prep_val' },
-            { header: 'ALT ADDRESS FLAG', key: 'alt_add' },
-            { header: 'INSURANCE TYPE', key: 'ins_type' },
-            { header: 'VALUE OF INSURANCE', key: 'ins_val' }
-        ];
-
-        function extractAreaOnly(fullAddress, city, state) {
-            if (!fullAddress) return '';
-            let clean = String(fullAddress).trim();
-            if (city && city.trim()) {
-                clean = clean.replace(new RegExp(`\\b${city.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`, 'gi'), '');
-            }
-            if (state && state.trim()) {
-                clean = clean.replace(new RegExp(`\\b${state.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`, 'gi'), '');
-            }
-            clean = clean.replace(/^[,\s\-]+|[,\s\-]+$/g, '').replace(/,\s*,/g, ',').trim();
-            return clean || fullAddress;
-        }
-
-        const exportPinMap = await db.getPincodeDetailsMap(dbEntries.map(e => e.pincode));
-
-        dbEntries.forEach((item, index) => {
-            const cleanPin = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
-            const pinInfo = exportPinMap.get(cleanPin) || {};
-            const resolvedAdd1 = pinInfo.address || extractAreaOnly(item.address, item.city, item.state);
-            const resolvedCity = pinInfo.city || String(item.city || '').trim().toUpperCase();
-            const resolvedState = pinInfo.state || String(item.state || '').trim().toUpperCase();
-
-            sheet.addRow({
-                sn: index + 1,
-                tracking: item.tracking,
-                weight: item.weight,
-                shape: 'NROL',
-                length: item.length,
-                breadth: item.breadth,
-                height: item.height,
-                priority: 'False',
-                del_inst: 'NROL',
-                rts: 'RTA',
-                s_name: 'Avira LifeCare',
-                s_add1: '103 The Galleria Bussiness Hub 2',
-                s_add2: 'SURAT',
-                s_city: 'SURAT',
-                s_state: 'GUJRAT',
-                s_pin: '395010',
-                r_name: item.name,
-                r_add1: resolvedAdd1,
-                r_city: resolvedCity,
-                r_state: resolvedState,
-                r_pin: cleanPin || item.pincode,
-                s_mobile: item.mobile, 
-                r_mobile: item.mobile,
-                cod_val: 0,
-                ack: 'False',
-                alt_add: 'False',
-                ins_val: 0
-            });
-        });
-
-        const customFileName = req.query.filename || "avira_india_post_dispatch";
+        const customFileName = req.query.filename
+            ? req.query.filename.trim().replace(/[^a-zA-Z0-9_\-]/g, '_')
+            : 'avira_india_post_dispatch';
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename=${customFileName}.xlsx`);
+        res.setHeader('Content-Disposition', `attachment; filename="${customFileName}.xlsx"`);
         await workbook.xlsx.write(res);
         res.end();
     } catch (err) {
@@ -1538,102 +1433,8 @@ router.get('/export-consignment-excel/:id', async (req, res) => {
         const consignment = cRes.rows[0];
         const dbEntries = await db.getConsignmentParcelsResolved(consignmentId, { asc: true });
 
-        const workbook = new ExcelJS.Workbook();
-        const sheet = workbook.addWorksheet('ArticleDetails');
-
-        sheet.columns = [
-            { header: 'ARTICLE SERIAL NUMBER', key: 'sn' },
-            { header: 'BARCODE NO india post', key: 'tracking' },
-            { header: 'delhivary', key: 'blank1' },
-            { header: 'PHYSICAL WEIGHT', key: 'weight' },
-            { header: 'SHAPE OF ARTICLE', key: 'shape' },
-            { header: 'LENGTH', key: 'length' },
-            { header: 'BREADTH/DIAMETER', key: 'breadth' },
-            { header: 'HEIGHT', key: 'height' },
-            { header: 'PRIORITY FLAG', key: 'priority' },
-            { header: 'DELIVERY INSTRUCTION', key: 'del_inst' },
-            { header: 'INSTRUCTION RTS', key: 'rts' },
-            { header: 'SENDER NAME', key: 's_name' },
-            { header: 'SENDER ADD LINE 1', key: 's_add1' },
-            { header: 'SENDER ADD LINE 2', key: 's_add2' },
-            { header: 'SENDER ADD LINE 3', key: 's_add3' },
-            { header: 'SENDER CITY', key: 's_city' },
-            { header: 'SENDER STATE/UT', key: 's_state' },
-            { header: 'SENDER PINCODE', key: 's_pin' },
-            { header: 'SENDER EMAIL ID', key: 's_email' },
-            { header: 'RECEIVER NAME', key: 'r_name' },
-            { header: 'RECEIVER ADD LINE 1', key: 'r_add1' },
-            { header: 'RECEIVER ADD LINE 2', key: 'r_add2' },
-            { header: 'RECEIVER ADD LINE 3', key: 'r_add3' },
-            { header: 'RECEIVER CITY', key: 'r_city' },
-            { header: 'RECEIVER STATE/UT', key: 'r_state' },
-            { header: 'RECEIVER PINCODE', key: 'r_pin' },
-            { header: 'RECEIVER EMAILID', key: 'r_email' },
-            { header: 'SENDER MOBILE NO', key: 's_mobile' },
-            { header: 'RECEIVER MOBILE NO', key: 'r_mobile' },
-            { header: 'CODR/COD', key: 'cod' },
-            { header: 'VALUE FOR CODR/COD', key: 'cod_val' },
-            { header: 'ACK', key: 'ack' },
-            { header: 'PREPAYMENT CODE', key: 'prep_code' },
-            { header: 'VALUE OF PREPAYMENT', key: 'prep_val' },
-            { header: 'ALT ADDRESS FLAG', key: 'alt_add' },
-            { header: 'INSURANCE TYPE', key: 'ins_type' },
-            { header: 'VALUE OF INSURANCE', key: 'ins_val' }
-        ];
-
-        function extractAreaOnly(fullAddress, city, state) {
-            if (!fullAddress) return '';
-            let clean = String(fullAddress).trim();
-            if (city && city.trim()) {
-                clean = clean.replace(new RegExp(`\\b${city.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`, 'gi'), '');
-            }
-            if (state && state.trim()) {
-                clean = clean.replace(new RegExp(`\\b${state.trim().replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}\\b`, 'gi'), '');
-            }
-            clean = clean.replace(/^[,\s\-]+|[,\s\-]+$/g, '').replace(/,\s*,/g, ',').trim();
-            return clean || fullAddress;
-        }
-
-        const exportPinMap = await db.getPincodeDetailsMap(dbEntries.map(e => e.pincode));
-
-        dbEntries.forEach((item, index) => {
-            const mobileNum = item.mobile ? String(item.mobile).trim() : '';
-
-            const cleanPin = String(item.pincode || '').replace(/[^0-9]/g, '').trim() || String(item.pincode || '').trim();
-            const pinInfo = exportPinMap.get(cleanPin) || {};
-            const resolvedAdd1 = pinInfo.address || extractAreaOnly(item.address, item.city, item.state);
-            const resolvedCity = pinInfo.city || String(item.city || '').trim().toUpperCase();
-            const resolvedState = pinInfo.state || String(item.state || '').trim().toUpperCase();
-
-            sheet.addRow({
-                sn: index + 1,
-                tracking: item.tracking,
-                weight: item.weight,
-                shape: 'NROL',
-                length: item.length,
-                breadth: item.breadth,
-                height: item.height,
-                priority: 'False',
-                del_inst: 'NROL',
-                rts: 'RTA',
-                s_name: 'Avira LifeCare',
-                s_add1: '103 The Galleria Bussiness Hub 2',
-                s_add2: 'SURAT',
-                s_city: 'SURAT',
-                s_state: 'GUJRAT',
-                s_pin: '395010',
-                r_name: item.name,
-                r_add1: resolvedAdd1,
-                r_city: resolvedCity,
-                r_state: resolvedState,
-                r_pin: cleanPin || item.pincode,
-                s_mobile: mobileNum, 
-                r_mobile: mobileNum,
-                cod_val: 0,
-                ack: 'False',
-                alt_add: 'False',
-                ins_val: 0
-            });
+        const workbook = await buildIndiaPostDispatchWorkbook(dbEntries, {
+            consignmentNo: consignment.consignment_no || ''
         });
 
         const customFileName = req.query.filename 
