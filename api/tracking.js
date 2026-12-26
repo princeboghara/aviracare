@@ -9,7 +9,26 @@ function extractCleanBarcode(raw) {
     return m ? m[1] : '';
 }
 
-function extractScanOffice(latestEvent, destination, city) {
+const POSTAL_NOISE_REGEX = /\b(?:S\.?O\.?|H\.?O\.?|B\.?O\.?|G\.?P\.?O\.?|N\.?D\.?H\.?O\.?|P\.?O\.?|P\.?H\.?|T\.?M\.?O\.?|R\.?M\.?S\.?|B\.?N\.?P\.?L\.?|OFFICE|I\.?D\.?C\.?|N\.?D\.?C\.?|N\.?S\.?H\.?|D\.?C\.?|C\.?P\.?C\.?|B\.?P\.?C\.?|I\.?C\.?H\.?|HUB|A\.?M\.?P\.?C\.?|R\.?S\.?|A\.?P\.?|M\.?B\.?|T\.?B\.?C\.?|D\.?P\.?C\.?|INTEGRATED|PARCEL|MAIL)\b/gi;
+
+function cleanPlaceName(raw) {
+    let text = String(raw || '').trim();
+    if (!text) return '';
+    text = text.replace(/\b\d{5,}\b/g, ' ').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    const stripped = text
+        .replace(POSTAL_NOISE_REGEX, ' ')
+        .replace(/\(\s*\)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[,.\-/\s]+|[,.\-/\s]+$/g, '')
+        .trim();
+    if (!stripped) return '';
+    return stripped
+        .toLowerCase()
+        .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+function extractScanOfficeRaw(latestEvent) {
     const ev = String(latestEvent || '').trim();
     if (ev && ev.includes('·')) {
         const parts = ev.split('·').map((s) => s.trim()).filter(Boolean);
@@ -18,7 +37,22 @@ function extractScanOffice(latestEvent, destination, city) {
             return parts[1];
         }
     }
-    return String(destination || city || '').trim();
+    return '';
+}
+
+function resolveCurrentLocation(row, statusKey) {
+    const scanPlace = cleanPlaceName(extractScanOfficeRaw(row.ip_event));
+    if (scanPlace) return scanPlace;
+
+    const scannedStates = new Set(['delivered', 'out_for_delivery', 'returned', 'in_transit', 'dispatched', 'on_hold']);
+    if (scannedStates.has(statusKey)) {
+        const destPlace = cleanPlaceName(row.ip_destination);
+        if (destPlace) return destPlace;
+        if (statusKey === 'delivered') {
+            return cleanPlaceName(row.city) || cleanPlaceName(row.state);
+        }
+    }
+    return '';
 }
 
 function resolveOrderTrackingDisplay(row) {
@@ -59,8 +93,6 @@ function resolveClearParcelStatus(row, trkInfo) {
     const rawIpStatus = String(row.ip_status || '').trim();
     const ipLow = rawIpStatus.toLowerCase();
     const delivDate = String(row.ip_delivery_date || '').trim();
-    const office = extractScanOffice(row.ip_event, row.ip_destination, row.city);
-    const locSuffix = office ? ` (${office})` : '';
 
     if (avgStatus === 'CANCELLED') {
         return { key: 'cancelled', emoji: '❌', text: 'Order Cancelled' };
@@ -78,26 +110,26 @@ function resolveClearParcelStatus(row, trkInfo) {
 
     if (ipLow) {
         if (ipLow.includes('return') || ipLow.includes('rto')) {
-            return { key: 'returned', emoji: '↩️', text: `Returned to Sender (RTO)${locSuffix ? ' · ' + office : ''}` };
+            return { key: 'returned', emoji: '↩️', text: 'Returned to Sender (RTO)' };
         }
         if (ipLow.includes('delivered') && !/(undeliver|non.?deliver|not deliver)/.test(ipLow)) {
-            if (delivDate && office) return { key: 'delivered', emoji: '✅', text: `Delivered (${delivDate} · ${office})` };
-            if (delivDate) return { key: 'delivered', emoji: '✅', text: `Delivered (${delivDate})` };
-            return { key: 'delivered', emoji: '✅', text: `Delivered${locSuffix}` };
+            return delivDate
+                ? { key: 'delivered', emoji: '✅', text: `Delivered (${delivDate})` }
+                : { key: 'delivered', emoji: '✅', text: 'Delivered' };
         }
         if (ipLow.includes('out for delivery')) {
-            return { key: 'out_for_delivery', emoji: '🛵', text: `Out for Delivery Today${locSuffix}` };
+            return { key: 'out_for_delivery', emoji: '🛵', text: 'Out for Delivery Today' };
         }
         if (ipLow.includes('dispatch')) {
-            return { key: 'dispatched', emoji: '📦', text: `Dispatched${locSuffix}` };
+            return { key: 'dispatched', emoji: '📦', text: 'Dispatched' };
         }
         if (ipLow.includes('hold')) {
-            return { key: 'on_hold', emoji: '⚠️', text: `On Hold${locSuffix}` };
+            return { key: 'on_hold', emoji: '⚠️', text: 'On Hold' };
         }
         if (ipLow === 'pending' || ipLow.includes('awaiting first scan')) {
             return { key: 'awaiting_scan', emoji: '⏳', text: 'Dispatched — Awaiting India Post Scan' };
         }
-        return { key: 'in_transit', emoji: '🚚', text: `${rawIpStatus}${locSuffix}` };
+        return { key: 'in_transit', emoji: '🚚', text: rawIpStatus || 'In Transit' };
     }
 
     if (avgStatus === 'DELIVERED') return { key: 'delivered', emoji: '✅', text: 'Delivered' };
@@ -120,7 +152,7 @@ function resolveOverallAssuranceNote(orders) {
 function formatHighlightedStatus(statusObj) {
     const cleanText = String(statusObj?.text || 'Pending Dispatch').replace(/\*/g, '').trim();
     const emoji = statusObj?.emoji || '📍';
-    return `${emoji} Status: *${cleanText.toUpperCase()}*`;
+    return `${emoji} Current Status: *${cleanText.toUpperCase()}*`;
 }
 
 function resolveWithSummary(row) {
@@ -170,7 +202,8 @@ function buildMinimalParcelInfo(orders) {
             `🚚 Tracking: \`${o.tracking}\``
         ];
         if (o.with_info) lines.push(`🔗 With: *${o.with_info}*`);
-        lines.push(o.highlighted_status);
+        lines.push('', o.highlighted_status);
+        if (o.current_location) lines.push(`📍 Current Location: *${o.current_location}*`);
         if (assuranceNote) lines.push('', assuranceNote);
         return { parcelInfo: lines.join('\n'), assuranceNote };
     }
@@ -178,7 +211,8 @@ function buildMinimalParcelInfo(orders) {
     const blocks = visible.map((o, idx) => {
         const subLines = [`${idx + 1}. 📅 ${o.order_date} | \`${o.tracking}\``];
         if (o.with_info) subLines.push(`   🔗 With: *${o.with_info}*`);
-        subLines.push(`   ${o.highlighted_status}`);
+        subLines.push('', `   ${o.highlighted_status}`);
+        if (o.current_location) subLines.push(`   📍 Current Location: *${o.current_location}*`);
         return subLines.join('\n');
     });
     if (hiddenCount > 0) {
@@ -406,6 +440,7 @@ module.exports = async (req, res) => {
                 seen.add(key);
                 const statusObj = resolveClearParcelStatus(row, trkInfo);
                 const highlightedStatus = formatHighlightedStatus(statusObj);
+                const currentLocation = resolveCurrentLocation(row, statusObj.key);
                 const withMeta = resolveWithSummary(row);
                 uniqueOrders.push({
                     order_no: ordNo,
@@ -413,6 +448,8 @@ module.exports = async (req, res) => {
                     tracking: trkInfo.displayTracking,
                     status_key: statusObj.key,
                     latest_status: statusObj.text,
+                    current_status: statusObj.text,
+                    current_location: currentLocation,
                     highlighted_status: highlightedStatus,
                     assurance_note: ASSURANCE_BY_STATUS_KEY[statusObj.key] || '',
                     with_info: withMeta.withLabel,
@@ -467,6 +504,8 @@ module.exports = async (req, res) => {
             consignmentid: trackingNo,
             all_trackings: allTrackingsStr,
             latest_status: latestOrder.latest_status,
+            current_status: latestOrder.current_status,
+            current_location: latestOrder.current_location,
             status: latestOrder.latest_status,
             highlighted_status: latestOrder.highlighted_status,
             assurance_note: assuranceNote,
@@ -488,6 +527,8 @@ module.exports = async (req, res) => {
                 consignmentid: trackingNo,
                 all_trackings: allTrackingsStr,
                 latest_status: latestOrder.latest_status,
+                current_status: latestOrder.current_status,
+                current_location: latestOrder.current_location,
                 status: latestOrder.latest_status,
                 highlighted_status: latestOrder.highlighted_status,
                 assurance_note: assuranceNote,
