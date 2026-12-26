@@ -40,6 +40,19 @@ function resolveOrderTrackingDisplay(row) {
     return { tracking: '', displayTracking: 'Pending Dispatch', isShopPickup: false, isPendingStage: false };
 }
 
+const ASSURANCE_BY_STATUS_KEY = {
+    out_for_delivery: '🙏 Great news! Your parcel is out for delivery today — please keep your phone reachable.',
+    in_transit: '✨ Rest assured, your parcel is safely on the way and will reach you soon.',
+    dispatched: '✨ Rest assured, your parcel has been dispatched and will reach you soon.',
+    awaiting_scan: '✨ Your parcel is dispatched and will reach you soon — live scan updates shortly.',
+    packed: '✨ Your order is packed with care and will be dispatched shortly.',
+    waiting: '✨ Rest assured, your order is confirmed and will be dispatched soon.',
+    pending_dispatch: '✨ Rest assured, your order is confirmed and will be dispatched shortly.',
+    shop_ready: '🏪 Your order is ready for pickup from Shoppy anytime.',
+    on_hold: '🙏 Our team is monitoring your parcel closely so it reaches you as soon as possible.',
+    returned: '🙏 Your parcel is returning to origin — please message us and we will help you right away.'
+};
+
 function resolveClearParcelStatus(row, trkInfo) {
     const dispStatus = String(row.dispatch_status || '').trim().toUpperCase();
     const avgStatus = String(row.avg_status || '').trim().toUpperCase();
@@ -50,67 +63,131 @@ function resolveClearParcelStatus(row, trkInfo) {
     const locSuffix = office ? ` (${office})` : '';
 
     if (avgStatus === 'CANCELLED') {
-        return 'Order Cancelled';
+        return { key: 'cancelled', emoji: '❌', text: 'Order Cancelled' };
     }
     if (trkInfo.isPendingStage) {
-        if (dispStatus === 'PACKED') return 'Packed — Ready for Dispatch';
-        if (dispStatus === 'WAITING') return 'Order Confirmed — Waiting Dispatch';
-        return 'Pending Dispatch';
+        if (dispStatus === 'PACKED') return { key: 'packed', emoji: '⏳', text: 'Packed — Ready for Dispatch' };
+        if (dispStatus === 'WAITING') return { key: 'waiting', emoji: '⏳', text: 'Order Confirmed — Waiting Dispatch' };
+        return { key: 'pending_dispatch', emoji: '⏳', text: 'Pending Dispatch' };
     }
     if (trkInfo.isShopPickup) {
-        return avgStatus === 'DELIVERED' ? 'Picked Up (Shoppy)' : 'Ready for Shoppy Pickup';
+        return avgStatus === 'DELIVERED'
+            ? { key: 'shop_picked', emoji: '🏪', text: 'Picked Up (Shoppy)' }
+            : { key: 'shop_ready', emoji: '🏪', text: 'Ready for Shoppy Pickup' };
     }
 
     if (ipLow) {
         if (ipLow.includes('return') || ipLow.includes('rto')) {
-            return `Returned to Sender (RTO)${locSuffix}`;
+            return { key: 'returned', emoji: '↩️', text: `Returned to Sender (RTO)${locSuffix ? ' · ' + office : ''}` };
         }
         if (ipLow.includes('delivered') && !/(undeliver|non.?deliver|not deliver)/.test(ipLow)) {
-            if (delivDate && office) return `Delivered (${delivDate} · ${office})`;
-            if (delivDate) return `Delivered (${delivDate})`;
-            return `Delivered${locSuffix}`;
+            if (delivDate && office) return { key: 'delivered', emoji: '✅', text: `Delivered (${delivDate} · ${office})` };
+            if (delivDate) return { key: 'delivered', emoji: '✅', text: `Delivered (${delivDate})` };
+            return { key: 'delivered', emoji: '✅', text: `Delivered${locSuffix}` };
         }
         if (ipLow.includes('out for delivery')) {
-            return `Out for Delivery Today${locSuffix}`;
+            return { key: 'out_for_delivery', emoji: '🛵', text: `Out for Delivery Today${locSuffix}` };
         }
         if (ipLow.includes('dispatch')) {
-            return `Dispatched${locSuffix}`;
+            return { key: 'dispatched', emoji: '📦', text: `Dispatched${locSuffix}` };
         }
         if (ipLow.includes('hold')) {
-            return `On Hold${locSuffix}`;
+            return { key: 'on_hold', emoji: '⚠️', text: `On Hold${locSuffix}` };
         }
         if (ipLow === 'pending' || ipLow.includes('awaiting first scan')) {
-            return 'Dispatched — Awaiting India Post Scan';
+            return { key: 'awaiting_scan', emoji: '⏳', text: 'Dispatched — Awaiting India Post Scan' };
         }
-        return `${rawIpStatus}${locSuffix}`;
+        return { key: 'in_transit', emoji: '🚚', text: `${rawIpStatus}${locSuffix}` };
     }
 
-    if (avgStatus === 'DELIVERED') return 'Delivered';
-    if (trkInfo.tracking) return 'Dispatched (In Network)';
-    return 'Pending Dispatch';
+    if (avgStatus === 'DELIVERED') return { key: 'delivered', emoji: '✅', text: 'Delivered' };
+    if (trkInfo.tracking) return { key: 'dispatched', emoji: '🚚', text: 'Dispatched (In Network)' };
+    return { key: 'pending_dispatch', emoji: '⏳', text: 'Pending Dispatch' };
+}
+
+function resolveOverallAssuranceNote(orders) {
+    if (!Array.isArray(orders) || orders.length === 0) return '';
+    const ofd = orders.find((o) => o.status_key === 'out_for_delivery');
+    if (ofd) return ASSURANCE_BY_STATUS_KEY.out_for_delivery;
+    for (const o of orders) {
+        if (ASSURANCE_BY_STATUS_KEY[o.status_key]) {
+            return ASSURANCE_BY_STATUS_KEY[o.status_key];
+        }
+    }
+    return '';
+}
+
+function formatHighlightedStatus(statusObj) {
+    const cleanText = String(statusObj?.text || 'Pending Dispatch').replace(/\*/g, '').trim();
+    const emoji = statusObj?.emoji || '📍';
+    return `${emoji} Status: *${cleanText.toUpperCase()}*`;
+}
+
+function resolveWithSummary(row) {
+    const ownOrd = String(row.order_no || '').trim().toUpperCase();
+    const parentOrd = String(row.resolved_with_parent || '').trim().toUpperCase();
+    const rootOrd = String(row.resolved_with_root || '').trim().toUpperCase();
+    const rawChildren = Array.isArray(row.linked_children) ? row.linked_children : [];
+    const childList = [...new Set(
+        rawChildren
+            .map((x) => String(x || '').trim().toUpperCase())
+            .filter((x) => x && x !== ownOrd)
+    )];
+
+    let parentLabel = '';
+    if (parentOrd && parentOrd !== ownOrd) {
+        parentLabel = (rootOrd && rootOrd !== parentOrd && rootOrd !== ownOrd)
+            ? `${parentOrd} → ${rootOrd}`
+            : parentOrd;
+    }
+
+    if (parentLabel && childList.length > 0) {
+        return {
+            withLabel: `${parentLabel}, ${childList.join(', ')}`,
+            withOrder: parentOrd,
+            withOrders: childList
+        };
+    }
+    if (parentLabel) {
+        return { withLabel: parentLabel, withOrder: parentOrd, withOrders: [] };
+    }
+    if (childList.length > 0) {
+        return { withLabel: childList.join(', '), withOrder: '', withOrders: childList };
+    }
+    return { withLabel: '', withOrder: '', withOrders: [] };
 }
 
 function buildMinimalParcelInfo(orders) {
-    if (!orders || orders.length === 0) return '';
+    if (!orders || orders.length === 0) return { parcelInfo: '', assuranceNote: '' };
     const visible = orders.slice(0, MAX_WHATSAPP_PARCELS);
     const hiddenCount = orders.length - visible.length;
+    const assuranceNote = resolveOverallAssuranceNote(visible);
 
     if (visible.length === 1) {
         const o = visible[0];
-        return [
+        const lines = [
             `📅 Date: ${o.order_date}`,
-            `🚚 Tracking: \`${o.tracking}\``,
-            `📍 Status: ${o.latest_status}`
-        ].join('\n');
+            `🚚 Tracking: \`${o.tracking}\``
+        ];
+        if (o.with_info) lines.push(`🔗 With: *${o.with_info}*`);
+        lines.push(o.highlighted_status);
+        if (assuranceNote) lines.push('', assuranceNote);
+        return { parcelInfo: lines.join('\n'), assuranceNote };
     }
 
-    const lines = visible.map((o, idx) => (
-        `${idx + 1}. 📅 ${o.order_date} | \`${o.tracking}\`\n   📍 ${o.latest_status}`
-    ));
+    const blocks = visible.map((o, idx) => {
+        const subLines = [`${idx + 1}. 📅 ${o.order_date} | \`${o.tracking}\``];
+        if (o.with_info) subLines.push(`   🔗 With: *${o.with_info}*`);
+        subLines.push(`   ${o.highlighted_status}`);
+        return subLines.join('\n');
+    });
     if (hiddenCount > 0) {
-        lines.push(`+ ${hiddenCount} older order(s)`);
+        blocks.push(`+ ${hiddenCount} older order(s)`);
     }
-    return lines.join('\n\n');
+    if (assuranceNote) {
+        blocks.push(assuranceNote);
+    }
+    return { parcelInfo: blocks.join('\n\n'), assuranceNote };
 }
 
 function buildMinimalReplyMessage({ memberName, memberId, parcelInfo, orders }) {
@@ -171,7 +248,29 @@ module.exports = async (req, res) => {
             : '';
 
         const querySql = `
-            WITH matched_orders AS (
+            WITH with_children AS (
+                SELECT parent_ord,
+                       ARRAY_AGG(child_ord ORDER BY max_id DESC) AS linked_children
+                FROM (
+                    SELECT
+                        COALESCE(
+                            NULLIF(UPPER(TRIM(with_order_no)), ''),
+                            UPPER((regexp_match(tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1])
+                        ) AS parent_ord,
+                        UPPER(TRIM(order_no)) AS child_ord,
+                        MAX(id) AS max_id
+                    FROM orders_master
+                    WHERE order_no IS NOT NULL AND TRIM(order_no) != ''
+                      AND (
+                          (with_order_no IS NOT NULL AND TRIM(with_order_no) != '')
+                          OR tracking_no ~* '^WITH\\s+ORD-[0-9]+'
+                      )
+                    GROUP BY 1, 2
+                ) links
+                WHERE parent_ord IS NOT NULL AND parent_ord != '' AND parent_ord != child_ord
+                GROUP BY parent_ord
+            ),
+            matched_orders AS (
                 SELECT
                     om.id,
                     om.order_no,
@@ -183,11 +282,23 @@ module.exports = async (req, res) => {
                     om.dispatch_status,
                     om.avg_status,
                     om.with_order_no,
+                    COALESCE(
+                        NULLIF(UPPER(TRIM(om.with_order_no)), ''),
+                        UPPER((regexp_match(om.tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1]),
+                        ''
+                    ) AS resolved_with_parent,
+                    COALESCE(
+                        NULLIF(UPPER(TRIM(parent_om.with_order_no)), ''),
+                        UPPER((regexp_match(parent_om.tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1]),
+                        ''
+                    ) AS resolved_with_root,
+                    COALESCE(wc.linked_children, ARRAY[]::text[]) AS linked_children,
                     CASE
                         WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) IN ('PENDING', 'PACKED', 'WAITING') THEN ''
                         ELSE COALESCE(
                             NULLIF(UPPER((regexp_match(om.tracking_no, '([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})'))[1]), ''),
                             NULLIF(UPPER((regexp_match(parent_om.tracking_no, '([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})'))[1]), ''),
+                            NULLIF(UPPER((regexp_match(gp_om.tracking_no, '([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})'))[1]), ''),
                             NULLIF(UPPER((regexp_match(om.tracking_no, '\\(([A-Za-z0-9]+)\\)'))[1]), ''),
                             NULLIF(TRIM(om.tracking_no), ''),
                             NULLIF(TRIM(ot.tracking_no), ''),
@@ -195,21 +306,28 @@ module.exports = async (req, res) => {
                             CASE WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) = 'SHOPPY' THEN 'SHOP PICKUP' ELSE '' END
                         )
                     END AS resolved_tracking,
-                    COALESCE(NULLIF(TRIM(om.india_post_status), ''), NULLIF(TRIM(parent_om.india_post_status), ''), NULLIF(TRIM(mb.delivery_status), ''), '') AS resolved_ip_status,
-                    COALESCE(NULLIF(TRIM(om.india_post_event), ''), NULLIF(TRIM(parent_om.india_post_event), ''), '') AS resolved_ip_event,
-                    COALESCE(NULLIF(TRIM(om.india_post_destination), ''), NULLIF(TRIM(parent_om.india_post_destination), ''), NULLIF(TRIM(mb.destination), ''), '') AS resolved_ip_destination,
-                    COALESCE(NULLIF(TRIM(om.india_post_booked_date), ''), NULLIF(TRIM(parent_om.india_post_booked_date), ''), NULLIF(TRIM(mb.booked_date), ''), '') AS resolved_ip_booked_date,
-                    COALESCE(NULLIF(TRIM(om.india_post_delivery_date), ''), NULLIF(TRIM(parent_om.india_post_delivery_date), ''), NULLIF(TRIM(mb.delivery_date), ''), '') AS resolved_ip_delivery_date,
+                    COALESCE(NULLIF(TRIM(om.india_post_status), ''), NULLIF(TRIM(parent_om.india_post_status), ''), NULLIF(TRIM(gp_om.india_post_status), ''), NULLIF(TRIM(mb.delivery_status), ''), '') AS resolved_ip_status,
+                    COALESCE(NULLIF(TRIM(om.india_post_event), ''), NULLIF(TRIM(parent_om.india_post_event), ''), NULLIF(TRIM(gp_om.india_post_event), ''), '') AS resolved_ip_event,
+                    COALESCE(NULLIF(TRIM(om.india_post_destination), ''), NULLIF(TRIM(parent_om.india_post_destination), ''), NULLIF(TRIM(gp_om.india_post_destination), ''), NULLIF(TRIM(mb.destination), ''), '') AS resolved_ip_destination,
+                    COALESCE(NULLIF(TRIM(om.india_post_booked_date), ''), NULLIF(TRIM(parent_om.india_post_booked_date), ''), NULLIF(TRIM(gp_om.india_post_booked_date), ''), NULLIF(TRIM(mb.booked_date), ''), '') AS resolved_ip_booked_date,
+                    COALESCE(NULLIF(TRIM(om.india_post_delivery_date), ''), NULLIF(TRIM(parent_om.india_post_delivery_date), ''), NULLIF(TRIM(gp_om.india_post_delivery_date), ''), NULLIF(TRIM(mb.delivery_date), ''), '') AS resolved_ip_delivery_date,
                     COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(cp_ord.mobile), ''), NULLIF(TRIM(cust.mobile), ''), '') AS resolved_mobile,
                     COALESCE(NULLIF(TRIM(om.city), ''), NULLIF(TRIM(cp_ord.city), ''), '') AS resolved_city,
                     COALESCE(NULLIF(TRIM(om.state), ''), NULLIF(TRIM(cp_ord.state), ''), '') AS resolved_state,
                     COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(cp_ord.pincode), ''), '') AS resolved_pincode
                 FROM orders_master om
                 LEFT JOIN orders_master parent_om
-                    ON (
-                        (om.with_order_no IS NOT NULL AND TRIM(om.with_order_no) != '' AND UPPER(TRIM(parent_om.order_no)) = UPPER(TRIM(om.with_order_no)))
-                        OR (om.tracking_no LIKE 'WITH%' AND UPPER(TRIM(parent_om.order_no)) = UPPER(COALESCE((regexp_match(om.tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1], '')))
+                    ON UPPER(TRIM(parent_om.order_no)) = COALESCE(
+                        NULLIF(UPPER(TRIM(om.with_order_no)), ''),
+                        UPPER((regexp_match(om.tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1])
                     )
+                LEFT JOIN orders_master gp_om
+                    ON UPPER(TRIM(gp_om.order_no)) = COALESCE(
+                        NULLIF(UPPER(TRIM(parent_om.with_order_no)), ''),
+                        UPPER((regexp_match(parent_om.tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1])
+                    )
+                LEFT JOIN with_children wc
+                    ON UPPER(TRIM(om.order_no)) = wc.parent_ord
                 LEFT JOIN customers cust
                     ON (om.member_id IS NOT NULL AND TRIM(om.member_id) != '' AND UPPER(TRIM(cust.member_id)) = UPPER(TRIM(om.member_id)))
                 LEFT JOIN order_trackings ot
@@ -224,8 +342,8 @@ module.exports = async (req, res) => {
                 LEFT JOIN LATERAL (
                     SELECT delivery_status, destination, booked_date, delivery_date
                     FROM main_database m
-                    WHERE COALESCE(NULLIF(om.tracking_no, ''), parent_om.tracking_no, '') ~ '[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}'
-                      AND UPPER(TRIM(m.tracking)) = UPPER(TRIM(COALESCE(NULLIF(om.tracking_no, ''), parent_om.tracking_no, '')))
+                    WHERE COALESCE(NULLIF(om.tracking_no, ''), parent_om.tracking_no, gp_om.tracking_no, '') ~ '[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}'
+                      AND UPPER(TRIM(m.tracking)) = UPPER(TRIM(COALESCE(NULLIF(om.tracking_no, ''), parent_om.tracking_no, gp_om.tracking_no, '')))
                     ORDER BY m.sr_no DESC
                     LIMIT 1
                 ) mb ON true
@@ -241,6 +359,9 @@ module.exports = async (req, res) => {
                 dispatch_status,
                 avg_status,
                 with_order_no,
+                resolved_with_parent,
+                resolved_with_root,
+                linked_children,
                 resolved_tracking AS tracking,
                 resolved_ip_status AS ip_status,
                 resolved_ip_event AS ip_event,
@@ -273,7 +394,7 @@ module.exports = async (req, res) => {
         const first = result.rows[0];
         const memberName = first.name || 'Valued Member';
 
-        // Deduplicate and group unique orders/parcels with latest status
+        // Deduplicate and group unique orders/parcels with highlighted latest status & WITH links
         const uniqueOrders = [];
         const seen = new Set();
         for (const row of result.rows) {
@@ -283,12 +404,20 @@ module.exports = async (req, res) => {
             const key = ordNo || `${trkInfo.displayTracking}_${od}`;
             if (!seen.has(key)) {
                 seen.add(key);
-                const latestStatus = resolveClearParcelStatus(row, trkInfo);
+                const statusObj = resolveClearParcelStatus(row, trkInfo);
+                const highlightedStatus = formatHighlightedStatus(statusObj);
+                const withMeta = resolveWithSummary(row);
                 uniqueOrders.push({
                     order_no: ordNo,
                     order_date: od || 'Recent',
                     tracking: trkInfo.displayTracking,
-                    latest_status: latestStatus,
+                    status_key: statusObj.key,
+                    latest_status: statusObj.text,
+                    highlighted_status: highlightedStatus,
+                    assurance_note: ASSURANCE_BY_STATUS_KEY[statusObj.key] || '',
+                    with_info: withMeta.withLabel,
+                    with_order: withMeta.withOrder,
+                    with_orders: withMeta.withOrders,
                     latest_event: (row.ip_event || '').trim(),
                     booked_date: (row.ip_booked_date || '').trim(),
                     delivery_date: (row.ip_delivery_date || '').trim(),
@@ -307,7 +436,7 @@ module.exports = async (req, res) => {
         const latestOrder = uniqueOrders[0];
         const trackingNo = latestOrder.tracking;
         const allTrackingsStr = uniqueOrders.map((o) => o.tracking).join(', ');
-        const parcelDetailsText = buildMinimalParcelInfo(uniqueOrders);
+        const { parcelInfo: parcelDetailsText, assuranceNote } = buildMinimalParcelInfo(uniqueOrders);
         const readyMsg = buildMinimalReplyMessage({
             memberName,
             memberId: first.member_id,
@@ -326,6 +455,7 @@ module.exports = async (req, res) => {
             parcelsCount: uniqueOrders.length,
             tracking: allTrackingsStr,
             latest_status: latestOrder.latest_status,
+            with_info: latestOrder.with_info,
             ip: req.ip,
             durationMs: timeTaken
         });
@@ -338,6 +468,9 @@ module.exports = async (req, res) => {
             all_trackings: allTrackingsStr,
             latest_status: latestOrder.latest_status,
             status: latestOrder.latest_status,
+            highlighted_status: latestOrder.highlighted_status,
+            assurance_note: assuranceNote,
+            with_info: latestOrder.with_info,
             parcel_info: parcelDetailsText,
             name: memberName,
             member_id: first.member_id,
@@ -356,6 +489,9 @@ module.exports = async (req, res) => {
                 all_trackings: allTrackingsStr,
                 latest_status: latestOrder.latest_status,
                 status: latestOrder.latest_status,
+                highlighted_status: latestOrder.highlighted_status,
+                assurance_note: assuranceNote,
+                with_info: latestOrder.with_info,
                 latest_event: latestOrder.latest_event,
                 delivery_date: latestOrder.delivery_date,
                 destination: latestOrder.destination,
