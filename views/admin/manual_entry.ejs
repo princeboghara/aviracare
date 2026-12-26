@@ -349,11 +349,11 @@
 
                             <search>
                                 <div class="relative">
-                                    <label for="searchConsignmentsInput" class="visually-hidden">Filter consignments</label>
+                                    <label for="searchConsignmentsInput" class="visually-hidden">Filter consignments by consignment number, title, date, or tracking number</label>
                                     <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
-                                    <input type="search" id="searchConsignmentsInput" oninput="applyConsignmentFilterAndSort()" placeholder="Filter consignments..."
-                                           autocorrect="off" autocapitalize="none" spellcheck="false"
-                                           class="ref-input ref-input-icon-left text-xs py-1.5 w-48 sm:w-56 font-medium">
+                                    <input type="search" id="searchConsignmentsInput" oninput="applyConsignmentFilterAndSort()" placeholder="Search CN-No, Tracking No, Order, Name..."
+                                           autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"
+                                           class="ref-input ref-input-icon-left text-xs py-1.5 w-56 sm:w-72 font-medium">
                                 </div>
                             </search>
                         </div>
@@ -405,6 +405,7 @@
                                                 <span class="font-mono font-black text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-lg">
                                                     <%= c.consignment_no %>
                                                 </span>
+                                                <div class="cons-match-hint hidden mt-1"></div>
                                             </td>
                                             <td class="py-3 px-4 font-bold text-slate-900"><%= c.title || '-' %></td>
                                             <td class="py-3 px-4 text-slate-500 font-mono"><%= c.dispatch_date || '-' %></td>
@@ -1091,6 +1092,7 @@
                         <span class="font-mono font-black text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-lg">
                             ${escapeHtml(c.consignment_no)}
                         </span>
+                        <div class="cons-match-hint hidden mt-1"></div>
                     </td>
                     <td class="py-3 px-4 font-bold text-slate-900">${escapeHtml(c.title || '-')}</td>
                     <td class="py-3 px-4 text-slate-500 font-mono">${escapeHtml(c.dispatch_date || '-')}</td>
@@ -1190,10 +1192,73 @@
             applyConsignmentFilterAndSort();
         }
 
+        function syncActiveConsignmentSearchMeta(consignmentId) {
+            const cMatch = consignmentsList.find(c => String(c.id) === String(consignmentId));
+            if (!cMatch) return;
+            cMatch.total_parcels = currentParcelsList.length;
+            const trks = new Set();
+            const ords = new Set();
+            const texts = [];
+            for (const p of currentParcelsList) {
+                if (p.tracking && String(p.tracking).trim()) trks.add(String(p.tracking).trim().toUpperCase());
+                if (p.order_no && String(p.order_no).trim()) ords.add(String(p.order_no).trim().toUpperCase());
+                const piece = [p.tracking, p.order_no, p.member_id, p.name, p.mobile, p.pincode, p.city, p.state].filter(Boolean).join(' ').trim();
+                if (piece) texts.push(piece);
+            }
+            cMatch.tracking_numbers = Array.from(trks).join(' ');
+            cMatch.order_numbers = Array.from(ords).join(' ');
+            cMatch.search_text = texts.join(' ');
+        }
+
+        function getConsignmentRowSearchText(row, meta) {
+            const baseText = `${row.innerText || ''} ${meta?.consignment_no || ''} ${meta?.title || ''} ${meta?.dispatch_date || ''}`;
+            const deepText = `${meta?.tracking_numbers || ''} ${meta?.order_numbers || ''} ${meta?.search_text || ''}`;
+            return {
+                baseLower: baseText.toLowerCase(),
+                fullLower: `${baseText} ${deepText}`.toLowerCase()
+            };
+        }
+
         function applyConsignmentFilterAndSort() {
-            const query = (document.getElementById('searchConsignmentsInput')?.value || '').toLowerCase().trim();
+            const rawQuery = (document.getElementById('searchConsignmentsInput')?.value || '').trim();
+            const query = rawQuery.toLowerCase();
+            const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+            const metaById = new Map(consignmentsList.map(c => [String(c.id), c]));
             const allRows = Array.from(document.querySelectorAll('#consignmentsTableBody tr.consignment-row'));
-            const matchingRows = allRows.filter(row => !query || row.innerText.toLowerCase().includes(query));
+
+            const matchingRows = allRows.filter(row => {
+                const hintEl = row.querySelector('.cons-match-hint');
+                const meta = metaById.get(String(row.dataset.consignmentId || ''));
+                if (!tokens.length) {
+                    if (hintEl) {
+                        hintEl.innerHTML = '';
+                        hintEl.classList.add('hidden');
+                    }
+                    return true;
+                }
+                const { baseLower, fullLower } = getConsignmentRowSearchText(row, meta);
+                const isMatch = tokens.every(tok => fullLower.includes(tok));
+                if (hintEl) {
+                    if (isMatch && meta?.tracking_numbers) {
+                        const matchedTrks = String(meta.tracking_numbers)
+                            .split(/\s+/)
+                            .filter(trk => trk && tokens.some(tok => trk.toLowerCase().includes(tok)));
+                        if (matchedTrks.length > 0 && !tokens.every(tok => baseLower.includes(tok))) {
+                            const preview = matchedTrks.slice(0, 2).map(t => escapeHtml(t)).join(', ');
+                            const extra = matchedTrks.length > 2 ? ` +${matchedTrks.length - 2}` : '';
+                            hintEl.innerHTML = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-mono font-bold"><i class="fa-solid fa-barcode text-[9px]"></i> ${preview}${extra}</span>`;
+                            hintEl.classList.remove('hidden');
+                        } else {
+                            hintEl.innerHTML = '';
+                            hintEl.classList.add('hidden');
+                        }
+                    } else {
+                        hintEl.innerHTML = '';
+                        hintEl.classList.add('hidden');
+                    }
+                }
+                return isMatch;
+            });
 
             const total = matchingRows.length;
             const effectiveSize = consPageSize === 'ALL' ? (total || 1) : parseInt(consPageSize, 10);
@@ -1444,6 +1509,7 @@
 
         async function openConsignmentWorkspace(consignmentId) {
             try {
+                const hubQueryRaw = (document.getElementById('searchConsignmentsInput')?.value || '').trim();
                 const res = await fetch(`/admin/api/consignment-details/${consignmentId}`);
                 if (res.status === 401) {
                     window.location.href = '/admin/login';
@@ -1465,6 +1531,20 @@
                 const titleEl = document.getElementById('activeConsignmentTitleDisplay');
                 if (titleEl) titleEl.innerText = currentActiveConsignment.title ? `• ${currentActiveConsignment.title}` : '';
                 document.getElementById('parcelsCountBadge').innerText = `Total: ${currentParcelsList.length}`;
+                syncActiveConsignmentSearchMeta(currentActiveConsignment.id);
+
+                const hubQueryLower = hubQueryRaw.toLowerCase();
+                const consOwnText = `${currentActiveConsignment.consignment_no || ''} ${currentActiveConsignment.title || ''} ${currentActiveConsignment.dispatch_date || ''}`.toLowerCase();
+                const parcelInp = document.getElementById('parcelSearchInput');
+                if (hubQueryRaw && !consOwnText.includes(hubQueryLower) && parcelInp) {
+                    parcelInp.value = hubQueryRaw;
+                    parcelSearchQuery = hubQueryLower;
+                    parcelCurrentPage = 1;
+                } else if (parcelInp) {
+                    parcelInp.value = '';
+                    parcelSearchQuery = '';
+                    parcelCurrentPage = 1;
+                }
 
                 showManualEntryWorkspace(false);
                 window.history.pushState({}, '', `/admin/consignment?consignmentId=${currentActiveConsignment.id}`);
@@ -2265,8 +2345,7 @@
                     }
 
                     currentParcelsList = data.parcels || currentParcelsList;
-                    const cMatch = consignmentsList.find(c => String(c.id) === String(consignmentId));
-                    if (cMatch) cMatch.total_parcels = currentParcelsList.length;
+                    syncActiveConsignmentSearchMeta(consignmentId);
 
                     const shippedSet = new Set([
                         String(activeOrder.order_no || '').toUpperCase().trim(),
@@ -2400,7 +2479,10 @@
                     (p.mobile || '').toLowerCase().includes(parcelSearchQuery) ||
                     (p.pincode || '').toString().toLowerCase().includes(parcelSearchQuery) ||
                     (p.order_no || '').toLowerCase().includes(parcelSearchQuery) ||
-                    (p.member_id || '').toLowerCase().includes(parcelSearchQuery)
+                    (p.member_id || '').toLowerCase().includes(parcelSearchQuery) ||
+                    (p.city || '').toLowerCase().includes(parcelSearchQuery) ||
+                    (p.state || '').toLowerCase().includes(parcelSearchQuery) ||
+                    (p.address || '').toLowerCase().includes(parcelSearchQuery)
                 );
             });
 
@@ -2599,8 +2681,7 @@
                     if (data.success) {
                         currentParcelsList = currentParcelsList.filter(p => String(p.id) !== String(id));
                         const activeId = document.getElementById('activeConsignmentId')?.value;
-                        const cMatch = consignmentsList.find(c => String(c.id) === String(activeId));
-                        if (cMatch) cMatch.total_parcels = currentParcelsList.length;
+                        syncActiveConsignmentSearchMeta(activeId);
                         renderParcelsTable();
                         loadPendingOrdersForConsignment();
                     }

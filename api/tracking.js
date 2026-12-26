@@ -1,6 +1,134 @@
 const db = require('../db');
 const logger = require('../config/logger');
 
+const INDIA_POST_HOME_URL = 'https://www.indiapost.gov.in/';
+const MAX_WHATSAPP_PARCELS = 5;
+
+function extractCleanBarcode(raw) {
+    const m = String(raw || '').toUpperCase().match(/([A-Z]{2}[0-9]{9}[A-Z]{2})/);
+    return m ? m[1] : '';
+}
+
+function extractScanOffice(latestEvent, destination, city) {
+    const ev = String(latestEvent || '').trim();
+    if (ev && ev.includes('·')) {
+        const parts = ev.split('·').map((s) => s.trim()).filter(Boolean);
+        // Format is typically "Action · Office · dd/mm/yyyy HH:mm:ss"
+        if (parts.length >= 2 && !/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}/.test(parts[1])) {
+            return parts[1];
+        }
+    }
+    return String(destination || city || '').trim();
+}
+
+function resolveOrderTrackingDisplay(row) {
+    const dispStatus = String(row.dispatch_status || '').trim().toUpperCase();
+    if (['PENDING', 'PACKED', 'WAITING'].includes(dispStatus)) {
+        return { tracking: '', displayTracking: 'Pending Dispatch', isShopPickup: false, isPendingStage: true };
+    }
+    const raw = String(row.tracking || '').trim().toUpperCase();
+    if (dispStatus === 'SHOPPY' || raw.includes('SHOP')) {
+        return { tracking: 'SHOP PICKUP', displayTracking: 'SHOP PICKUP', isShopPickup: true, isPendingStage: false };
+    }
+    const barcode = extractCleanBarcode(raw);
+    if (barcode) {
+        return { tracking: barcode, displayTracking: barcode, isShopPickup: false, isPendingStage: false };
+    }
+    if (raw && !raw.startsWith('WITH')) {
+        return { tracking: raw, displayTracking: raw, isShopPickup: false, isPendingStage: false };
+    }
+    return { tracking: '', displayTracking: 'Pending Dispatch', isShopPickup: false, isPendingStage: false };
+}
+
+function resolveClearParcelStatus(row, trkInfo) {
+    const dispStatus = String(row.dispatch_status || '').trim().toUpperCase();
+    const avgStatus = String(row.avg_status || '').trim().toUpperCase();
+    const rawIpStatus = String(row.ip_status || '').trim();
+    const ipLow = rawIpStatus.toLowerCase();
+    const delivDate = String(row.ip_delivery_date || '').trim();
+    const office = extractScanOffice(row.ip_event, row.ip_destination, row.city);
+    const locSuffix = office ? ` (${office})` : '';
+
+    if (avgStatus === 'CANCELLED') {
+        return 'Order Cancelled';
+    }
+    if (trkInfo.isPendingStage) {
+        if (dispStatus === 'PACKED') return 'Packed — Ready for Dispatch';
+        if (dispStatus === 'WAITING') return 'Order Confirmed — Waiting Dispatch';
+        return 'Pending Dispatch';
+    }
+    if (trkInfo.isShopPickup) {
+        return avgStatus === 'DELIVERED' ? 'Picked Up (Shoppy)' : 'Ready for Shoppy Pickup';
+    }
+
+    if (ipLow) {
+        if (ipLow.includes('return') || ipLow.includes('rto')) {
+            return `Returned to Sender (RTO)${locSuffix}`;
+        }
+        if (ipLow.includes('delivered') && !/(undeliver|non.?deliver|not deliver)/.test(ipLow)) {
+            if (delivDate && office) return `Delivered (${delivDate} · ${office})`;
+            if (delivDate) return `Delivered (${delivDate})`;
+            return `Delivered${locSuffix}`;
+        }
+        if (ipLow.includes('out for delivery')) {
+            return `Out for Delivery Today${locSuffix}`;
+        }
+        if (ipLow.includes('dispatch')) {
+            return `Dispatched${locSuffix}`;
+        }
+        if (ipLow.includes('hold')) {
+            return `On Hold${locSuffix}`;
+        }
+        if (ipLow === 'pending' || ipLow.includes('awaiting first scan')) {
+            return 'Dispatched — Awaiting India Post Scan';
+        }
+        return `${rawIpStatus}${locSuffix}`;
+    }
+
+    if (avgStatus === 'DELIVERED') return 'Delivered';
+    if (trkInfo.tracking) return 'Dispatched (In Network)';
+    return 'Pending Dispatch';
+}
+
+function buildMinimalParcelInfo(orders) {
+    if (!orders || orders.length === 0) return '';
+    const visible = orders.slice(0, MAX_WHATSAPP_PARCELS);
+    const hiddenCount = orders.length - visible.length;
+
+    if (visible.length === 1) {
+        const o = visible[0];
+        return [
+            `📅 Date: ${o.order_date}`,
+            `🚚 Tracking: \`${o.tracking}\``,
+            `📍 Status: ${o.latest_status}`
+        ].join('\n');
+    }
+
+    const lines = visible.map((o, idx) => (
+        `${idx + 1}. 📅 ${o.order_date} | \`${o.tracking}\`\n   📍 ${o.latest_status}`
+    ));
+    if (hiddenCount > 0) {
+        lines.push(`+ ${hiddenCount} older order(s)`);
+    }
+    return lines.join('\n\n');
+}
+
+function buildMinimalReplyMessage({ memberName, memberId, parcelInfo, orders }) {
+    const cleanId = String(memberId || '').trim();
+    const idTag = cleanId ? ` (${cleanId})` : '';
+    const hasTrackable = orders.some((o) => Boolean(extractCleanBarcode(o.tracking)));
+    const lines = [`Hello ${memberName}${idTag},`];
+    if (orders.length > 1) {
+        lines.push(`Your Parcels (${orders.length}):`);
+    }
+    lines.push('', parcelInfo);
+    if (hasTrackable) {
+        lines.push('', `Track: ${INDIA_POST_HOME_URL}`);
+    }
+    lines.push('', '— *AviraCare*');
+    return lines.join('\n');
+}
+
 module.exports = async (req, res) => {
     const startTime = Date.now();
     // CORS headers
@@ -53,20 +181,35 @@ module.exports = async (req, res) => {
                     om.pv,
                     om.amount,
                     om.dispatch_status,
+                    om.avg_status,
+                    om.with_order_no,
                     CASE
                         WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) IN ('PENDING', 'PACKED', 'WAITING') THEN ''
                         ELSE COALESCE(
+                            NULLIF(UPPER((regexp_match(om.tracking_no, '([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})'))[1]), ''),
+                            NULLIF(UPPER((regexp_match(parent_om.tracking_no, '([A-Za-z]{2}[0-9]{9}[A-Za-z]{2})'))[1]), ''),
+                            NULLIF(UPPER((regexp_match(om.tracking_no, '\\(([A-Za-z0-9]+)\\)'))[1]), ''),
                             NULLIF(TRIM(om.tracking_no), ''),
                             NULLIF(TRIM(ot.tracking_no), ''),
                             NULLIF(TRIM(cp_ord.tracking), ''),
                             CASE WHEN UPPER(TRIM(COALESCE(om.dispatch_status, ''))) = 'SHOPPY' THEN 'SHOP PICKUP' ELSE '' END
                         )
                     END AS resolved_tracking,
+                    COALESCE(NULLIF(TRIM(om.india_post_status), ''), NULLIF(TRIM(parent_om.india_post_status), ''), NULLIF(TRIM(mb.delivery_status), ''), '') AS resolved_ip_status,
+                    COALESCE(NULLIF(TRIM(om.india_post_event), ''), NULLIF(TRIM(parent_om.india_post_event), ''), '') AS resolved_ip_event,
+                    COALESCE(NULLIF(TRIM(om.india_post_destination), ''), NULLIF(TRIM(parent_om.india_post_destination), ''), NULLIF(TRIM(mb.destination), ''), '') AS resolved_ip_destination,
+                    COALESCE(NULLIF(TRIM(om.india_post_booked_date), ''), NULLIF(TRIM(parent_om.india_post_booked_date), ''), NULLIF(TRIM(mb.booked_date), ''), '') AS resolved_ip_booked_date,
+                    COALESCE(NULLIF(TRIM(om.india_post_delivery_date), ''), NULLIF(TRIM(parent_om.india_post_delivery_date), ''), NULLIF(TRIM(mb.delivery_date), ''), '') AS resolved_ip_delivery_date,
                     COALESCE(NULLIF(TRIM(om.mobile), ''), NULLIF(TRIM(cp_ord.mobile), ''), NULLIF(TRIM(cust.mobile), ''), '') AS resolved_mobile,
                     COALESCE(NULLIF(TRIM(om.city), ''), NULLIF(TRIM(cp_ord.city), ''), '') AS resolved_city,
                     COALESCE(NULLIF(TRIM(om.state), ''), NULLIF(TRIM(cp_ord.state), ''), '') AS resolved_state,
                     COALESCE(NULLIF(TRIM(om.pincode), ''), NULLIF(TRIM(cp_ord.pincode), ''), '') AS resolved_pincode
                 FROM orders_master om
+                LEFT JOIN orders_master parent_om
+                    ON (
+                        (om.with_order_no IS NOT NULL AND TRIM(om.with_order_no) != '' AND UPPER(TRIM(parent_om.order_no)) = UPPER(TRIM(om.with_order_no)))
+                        OR (om.tracking_no LIKE 'WITH%' AND UPPER(TRIM(parent_om.order_no)) = UPPER(COALESCE((regexp_match(om.tracking_no, '^WITH\\s+(ORD-[0-9]+)'))[1], '')))
+                    )
                 LEFT JOIN customers cust
                     ON (om.member_id IS NOT NULL AND TRIM(om.member_id) != '' AND UPPER(TRIM(cust.member_id)) = UPPER(TRIM(om.member_id)))
                 LEFT JOIN order_trackings ot
@@ -78,6 +221,14 @@ module.exports = async (req, res) => {
                     ORDER BY cp.id DESC
                     LIMIT 1
                 ) cp_ord ON true
+                LEFT JOIN LATERAL (
+                    SELECT delivery_status, destination, booked_date, delivery_date
+                    FROM main_database m
+                    WHERE COALESCE(NULLIF(om.tracking_no, ''), parent_om.tracking_no, '') ~ '[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}'
+                      AND UPPER(TRIM(m.tracking)) = UPPER(TRIM(COALESCE(NULLIF(om.tracking_no, ''), parent_om.tracking_no, '')))
+                    ORDER BY m.sr_no DESC
+                    LIMIT 1
+                ) mb ON true
             )
             SELECT
                 id,
@@ -88,7 +239,14 @@ module.exports = async (req, res) => {
                 pv,
                 amount,
                 dispatch_status,
+                avg_status,
+                with_order_no,
                 resolved_tracking AS tracking,
+                resolved_ip_status AS ip_status,
+                resolved_ip_event AS ip_event,
+                resolved_ip_destination AS ip_destination,
+                resolved_ip_booked_date AS ip_booked_date,
+                resolved_ip_delivery_date AS ip_delivery_date,
                 resolved_mobile AS mobile,
                 resolved_city AS city,
                 resolved_state AS state,
@@ -115,60 +273,59 @@ module.exports = async (req, res) => {
         const first = result.rows[0];
         const memberName = first.name || 'Valued Member';
 
-        // Deduplicate and group unique orders/parcels
+        // Deduplicate and group unique orders/parcels with latest status
         const uniqueOrders = [];
         const seen = new Set();
         for (const row of result.rows) {
-            const tr = (row.tracking || '').trim().toUpperCase();
+            const trkInfo = resolveOrderTrackingDisplay(row);
             const od = (row.order_date || '').trim();
             const ordNo = (row.order_no || '').trim().toUpperCase();
-            const key = ordNo || `${tr}_${od}`;
+            const key = ordNo || `${trkInfo.displayTracking}_${od}`;
             if (!seen.has(key)) {
                 seen.add(key);
+                const latestStatus = resolveClearParcelStatus(row, trkInfo);
                 uniqueOrders.push({
                     order_no: ordNo,
                     order_date: od || 'Recent',
-                    tracking: tr || 'Pending Dispatch',
+                    tracking: trkInfo.displayTracking,
+                    latest_status: latestStatus,
+                    latest_event: (row.ip_event || '').trim(),
+                    booked_date: (row.ip_booked_date || '').trim(),
+                    delivery_date: (row.ip_delivery_date || '').trim(),
+                    destination: (row.ip_destination || '').trim(),
+                    dispatch_status: String(row.dispatch_status || '').trim().toUpperCase(),
                     pv: row.pv || '0',
                     amount: row.amount || '0',
                     city: row.city || '',
                     state: row.state || '',
                     mobile: row.mobile || '',
-                    tracking_url: tr && tr !== 'Pending Dispatch' ? 'https://www.indiapost.gov.in/_layouts/15/dpt.cept.tracking/trackconsignment.aspx' : ''
+                    tracking_url: trkInfo.tracking && !trkInfo.isShopPickup ? INDIA_POST_HOME_URL : ''
                 });
             }
         }
 
         const latestOrder = uniqueOrders[0];
         const trackingNo = latestOrder.tracking;
-        const allTrackingsStr = uniqueOrders.map(o => o.tracking).join(', ');
-
-        // Format parcel list text (each parcel shows its own specific PV & Amount!)
-        let parcelDetailsText = '';
-        let readyMsg = '';
-        const indiapostUrl = 'https://www.indiapost.gov.in/_layouts/15/dpt.cept.tracking/trackconsignment.aspx';
+        const allTrackingsStr = uniqueOrders.map((o) => o.tracking).join(', ');
+        const parcelDetailsText = buildMinimalParcelInfo(uniqueOrders);
+        const readyMsg = buildMinimalReplyMessage({
+            memberName,
+            memberId: first.member_id,
+            parcelInfo: parcelDetailsText,
+            orders: uniqueOrders
+        });
 
         const pvVal = latestOrder.pv || '0';
         const amountVal = latestOrder.amount || '0';
-
-        if (uniqueOrders.length === 1) {
-            parcelDetailsText = `🚚 Tracking Number (Tap to Copy):\n\`${latestOrder.tracking}\`\n💎 PV: ${latestOrder.pv} | 💰 Amount: ₹${latestOrder.amount}\n📅 Order Date: ${latestOrder.order_date}`;
-            readyMsg = `Hello ${memberName},\n\nYour Parcel has been dispatched Successfully! 📦\n\n🆔 Member ID: ${first.member_id}\n\n${parcelDetailsText}\n\nYou can track your parcel using the India Post tracking portal:\n${indiapostUrl}\n\nIf you need any assistance, Please feel free to contact us.\nThank you,\n\n*AviraCare Team*`;
-        } else {
-            parcelDetailsText = uniqueOrders.map((o, idx) => {
-                return `📦 Parcel ${idx + 1} (Tap to Copy):\n🚚 \`${o.tracking}\`\n💎 PV: ${o.pv} | 💰 Amount: ₹${o.amount}\n📅 Date: ${o.order_date}`;
-            }).join('\n\n');
-
-            readyMsg = `Hello ${memberName},\n\nWe found ${uniqueOrders.length} parcels for your account: 📦\n\n🆔 Member ID: ${first.member_id}\n\n${parcelDetailsText}\n\nYou can track your parcels using the India Post tracking portal:\n${indiapostUrl}\n\nIf you need any assistance, Please feel free to contact us.\nThank you,\n\n*AviraCare Team*`;
-        }
-
         const timeTaken = Date.now() - startTime;
-        logger.whatsapp('SUCCESS', `Tracking lookup: Matched ${first.member_id} (${memberName}) • ${uniqueOrders.length} parcel(s) • Tracking: [${allTrackingsStr}]`, {
+
+        logger.whatsapp('SUCCESS', `Tracking lookup: ${first.member_id} (${memberName}) • ${uniqueOrders.length} parcel(s) • [${trackingNo}] • Status: ${latestOrder.latest_status}`, {
             query: cleanRaw,
             member_id: first.member_id,
             name: memberName,
             parcelsCount: uniqueOrders.length,
             tracking: allTrackingsStr,
+            latest_status: latestOrder.latest_status,
             ip: req.ip,
             durationMs: timeTaken
         });
@@ -179,6 +336,8 @@ module.exports = async (req, res) => {
             tracking: trackingNo,
             consignmentid: trackingNo,
             all_trackings: allTrackingsStr,
+            latest_status: latestOrder.latest_status,
+            status: latestOrder.latest_status,
             parcel_info: parcelDetailsText,
             name: memberName,
             member_id: first.member_id,
@@ -195,11 +354,17 @@ module.exports = async (req, res) => {
                 tracking: trackingNo,
                 consignmentid: trackingNo,
                 all_trackings: allTrackingsStr,
+                latest_status: latestOrder.latest_status,
+                status: latestOrder.latest_status,
+                latest_event: latestOrder.latest_event,
+                delivery_date: latestOrder.delivery_date,
+                destination: latestOrder.destination,
                 parcel_info: parcelDetailsText,
                 order_date: latestOrder.order_date,
                 city: latestOrder.city || '',
                 state: latestOrder.state || '',
-                tracking_url: indiapostUrl,
+                tracking_url: INDIA_POST_HOME_URL,
+                reply_text: readyMsg,
                 orders: uniqueOrders
             }
         });

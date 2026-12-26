@@ -478,6 +478,32 @@ async function enrichRowsWithPincodes(rows) {
 }
 
 /**
+ * Fetches all consignments with total parcel count and aggregated searchable tracking/order/receiver text.
+ */
+async function getConsignmentsSummaryList() {
+    const res = await queryWithRetry(`
+        SELECT c.*,
+               COALESCE(ps.total_parcels, 0)::int AS total_parcels,
+               COALESCE(ps.tracking_numbers, '') AS tracking_numbers,
+               COALESCE(ps.order_numbers, '') AS order_numbers,
+               COALESCE(ps.search_text, '') AS search_text
+        FROM consignments c
+        LEFT JOIN (
+            SELECT consignment_id,
+                   COUNT(id)::int AS total_parcels,
+                   STRING_AGG(DISTINCT NULLIF(UPPER(TRIM(tracking)), ''), ' ') AS tracking_numbers,
+                   STRING_AGG(DISTINCT NULLIF(UPPER(TRIM(order_no)), ''), ' ') AS order_numbers,
+                   STRING_AGG(DISTINCT NULLIF(TRIM(CONCAT_WS(' ', tracking, order_no, member_id, name, mobile, pincode, city, state)), ''), ' ') AS search_text
+            FROM consignment_parcels
+            WHERE consignment_id IS NOT NULL
+            GROUP BY consignment_id
+        ) ps ON c.id = ps.consignment_id
+        ORDER BY c.id DESC
+    `);
+    return res.rows;
+}
+
+/**
  * Fetches consignment parcels in 1 SQL round-trip with Order Slip (orders_master) name, mobile & pincode prioritized
  * over parcel/member fallbacks, and resolves Address Line 1, City & State from `pincodes`.
  */
@@ -871,5 +897,6 @@ module.exports = {
     enrichRowsWithPincodes,
     getConsignmentParcelsResolved,
     getConsignmentPendingOrdersFast,
+    getConsignmentsSummaryList,
     getDbInfo
 };

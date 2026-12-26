@@ -10,6 +10,7 @@ const { IST_OFFSET_MS } = require('./schedule_helpers');
 const SUMMARY_CACHE_TTL_MS = 30 * 1000;
 let summaryCache = null;
 let summaryPromise = null;
+const SEARCH_HAYSTACK_MAP = new WeakMap();
 
 const MONTHS_MAP = {
     jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
@@ -158,6 +159,54 @@ function extractEventDateUtcMs(rawEvent) {
     return parseCalendarUtcMs(extractEventDateStr(rawEvent));
 }
 
+function formatCalendarDmy(raw, sep = '-') {
+    const p = parseCalendarParts(raw);
+    if (!p) return '';
+    return `${String(p.day).padStart(2, '0')}${sep}${String(p.month).padStart(2, '0')}${sep}${p.year}`;
+}
+
+function buildSearchableDateTokens(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    const p = parseCalendarParts(str);
+    if (!p) return str;
+    const dd = String(p.day).padStart(2, '0');
+    const mm = String(p.month).padStart(2, '0');
+    const yy = String(p.year).slice(-2);
+    const mon = MONTHS_SHORT[p.month - 1] || '';
+    return [
+        str,
+        `${dd}-${mm}-${p.year}`,
+        `${dd}/${mm}/${p.year}`,
+        `${dd}-${mm}-${yy}`,
+        `${dd}/${mm}/${yy}`,
+        `${dd} ${mon} ${p.year}`,
+        `${p.day} ${mon} ${p.year}`,
+        `${dd} ${mon}`,
+        `${p.day} ${mon}`
+    ].join(' ');
+}
+
+function matchesArticleSearch(item, cleanSearch) {
+    if (!cleanSearch) return true;
+    const dateQueryScore = parseCalendarDateScore(cleanSearch);
+    if (dateQueryScore > 0) {
+        if (
+            parseCalendarDateScore(item.order_date) === dateQueryScore ||
+            parseCalendarDateScore(item.booked_date) === dateQueryScore ||
+            parseCalendarDateScore(item.delivery_date) === dateQueryScore ||
+            parseCalendarDateScore(item.consignment_dispatch_date) === dateQueryScore ||
+            extractEventDateScore(item.latest_event) === dateQueryScore
+        ) {
+            return true;
+        }
+    }
+    const tokens = cleanSearch.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return true;
+    const hay = SEARCH_HAYSTACK_MAP.get(item) || '';
+    return tokens.every((tok) => hay.includes(tok));
+}
+
 function extractOrderNum(orderNo, fallbackId) {
     const m = String(orderNo || '').match(/(\d+)/);
     return m ? Number(m[1]) : Number(fallbackId || 0);
@@ -299,6 +348,7 @@ const FAST_JOINED_CTE = `
 
 function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
     const uniqueBarcodeState = new Map();
+    const stuck15BarcodeSet = new Set();
     const consignmentMap = new Map();
     const stateStatsMap = new Map();
     const hotspotStatsMap = new Map();
@@ -335,7 +385,9 @@ function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
         todayExpectedPendingOfdCount: 0,
         avgDeliveryDays: null,
         avgDispatchDays: null,
-        stuckActiveCount: 0
+        stuckActiveCount: 0,
+        stuck15PlusCount: 0,
+        stuck15PlusBarcodesCount: 0
     };
 
     for (const r of rows) {
@@ -430,6 +482,14 @@ function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
             if (hasIssue) issueActiveCount++;
             isStuck = Boolean((idleDays !== null && idleDays >= 4) || hasIssue);
             if (isStuck) stuckActiveCount++;
+        }
+
+        const isStuck15Plus = Boolean(!isDelivered && classified.key !== 'returned' && bookedAgeDays !== null && bookedAgeDays >= 15);
+        const complaintEligible = Boolean(!isDelivered && classified.key !== 'returned' && bookedMs !== null && bookedAgeDays !== null && bookedAgeDays >= 3);
+        const bookedDateDmy = formatCalendarDmy(bookedDate, '-');
+        if (isStuck15Plus) {
+            kpis.stuck15PlusCount++;
+            stuck15BarcodeSet.add(barcode);
         }
 
         kpis.totalArticles++;
@@ -542,7 +602,7 @@ function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
         }
         if (avgStatus === 'DELIVERED') grp.aviraDeliveredBarcodeSet.add(barcode);
 
-        allArticles.push({
+        const articleRecord = {
             id: r.id,
             order_no: r.order_no || '',
             order_date: r.order_date || '',
@@ -568,6 +628,7 @@ function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
             status_key: classified.key,
             status_label: classified.label,
             booked_date: bookedDate,
+            booked_date_dmy: bookedDateDmy,
             delivery_date: deliveryDate,
             destination,
             latest_event: latestEvent,
@@ -585,14 +646,44 @@ function buildReportStructures(rows, todayIst = getTodayIstInfo()) {
             aging_bucket: agingBucket,
             has_issue: hasIssue,
             is_stuck: isStuck,
+            is_stuck_15_plus: isStuck15Plus,
+            complaint_eligible: complaintEligible,
             skipped_by_bot: isSkippedByBot
-        });
+        };
+        const eventDateStr = extractEventDateStr(latestEvent);
+        SEARCH_HAYSTACK_MAP.set(articleRecord, [
+            articleRecord.order_no,
+            articleRecord.with_order_no ? `WITH ${articleRecord.with_order_no}` : '',
+            articleRecord.barcode,
+            articleRecord.raw_tracking,
+            articleRecord.name,
+            articleRecord.member_id,
+            articleRecord.mobile,
+            articleRecord.consignment_no,
+            articleRecord.consignment_title,
+            articleRecord.dispatch_status,
+            articleRecord.avg_status,
+            articleRecord.status_label,
+            articleRecord.destination,
+            articleRecord.state,
+            articleRecord.state_key,
+            articleRecord.city,
+            articleRecord.pincode,
+            articleRecord.latest_event,
+            buildSearchableDateTokens(articleRecord.order_date),
+            buildSearchableDateTokens(articleRecord.booked_date),
+            buildSearchableDateTokens(articleRecord.delivery_date),
+            buildSearchableDateTokens(articleRecord.consignment_dispatch_date),
+            buildSearchableDateTokens(eventDateStr)
+        ].filter(Boolean).join(' ').toLowerCase());
+        allArticles.push(articleRecord);
     }
 
     kpis.todayExpectedPendingOfdCount = kpis.outForDeliveryCount;
     kpis.avgDeliveryDays = transitDaysCount > 0 ? Math.round((transitDaysSum / transitDaysCount) * 10) / 10 : null;
     kpis.avgDispatchDays = dispatchDaysCount > 0 ? Math.round((dispatchDaysSum / dispatchDaysCount) * 10) / 10 : null;
     kpis.stuckActiveCount = stuckActiveCount;
+    kpis.stuck15PlusBarcodesCount = stuck15BarcodeSet.size;
     kpis.uniqueBarcodes = uniqueBarcodeState.size;
     for (const skipped of uniqueBarcodeState.values()) {
         if (skipped) kpis.botSkippedBarcodes++;
@@ -861,6 +952,30 @@ async function getArticleReport({
         if (cleanScope === 'today_expected' && !item.is_today_expected) {
             return false;
         }
+        if (cleanScope === 'delivered' && !item.is_delivered) {
+            return false;
+        }
+        if (cleanScope === 'active_tracking' && item.skipped_by_bot) {
+            return false;
+        }
+        if (cleanScope === 'out_for_delivery' && item.status_key !== 'out_for_delivery') {
+            return false;
+        }
+        if (cleanScope === 'in_transit_dispatched' && !['in_transit', 'dispatched', 'on_hold'].includes(item.status_key)) {
+            return false;
+        }
+        if (cleanScope === 'returned_pending' && !['returned', 'pending'].includes(item.status_key)) {
+            return false;
+        }
+        if (cleanScope === 'returned' && item.status_key !== 'returned') {
+            return false;
+        }
+        if (cleanScope === 'pending' && item.status_key !== 'pending') {
+            return false;
+        }
+        if (cleanScope === 'stuck_15_plus' && !item.is_stuck_15_plus) {
+            return false;
+        }
         if (SPEED_SCOPE_MAP[cleanScope] && item.speed_bucket !== SPEED_SCOPE_MAP[cleanScope]) {
             return false;
         }
@@ -880,17 +995,22 @@ async function getArticleReport({
             return false;
         }
         if (cleanStatus !== 'all') {
-            if (cleanStatus === 'active_track') {
+            if (cleanStatus === 'active_track' || cleanStatus === 'not_delivered') {
                 if (item.is_delivered) return false;
+            } else if (cleanStatus === 'delivered_7d_monitor' || cleanStatus === 'monitor_7d') {
+                if (!item.is_delivered || item.skipped_by_bot) return false;
+            } else if (cleanStatus === 'skipped_bot') {
+                if (!item.skipped_by_bot) return false;
+            } else if (cleanStatus === 'today_delivered') {
+                if (!item.is_today_delivered) return false;
             } else if (cleanStatus === 'state_active') {
                 if (item.is_delivered || item.status_key === 'returned' || item.status_key === 'pending') return false;
             } else if (item.status_key !== cleanStatus) {
                 return false;
             }
         }
-        if (cleanSearch) {
-            const hay = `${item.order_no} ${item.barcode} ${item.name} ${item.member_id} ${item.mobile} ${item.consignment_no} ${item.consignment_title} ${item.destination} ${item.state} ${item.city} ${item.pincode} ${item.status_label} ${item.latest_event}`.toLowerCase();
-            if (!hay.includes(cleanSearch)) return false;
+        if (cleanSearch && !matchesArticleSearch(item, cleanSearch)) {
+            return false;
         }
         return true;
     });
@@ -905,6 +1025,15 @@ async function getArticleReport({
             if (bSync !== aSync) return bSync - aSync;
             return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
         });
+    } else if (cleanScope === 'delivered') {
+        filteredArticles = filteredArticles.toSorted((a, b) => {
+            const dDiff = parseCalendarDateScore(b.delivery_date) - parseCalendarDateScore(a.delivery_date);
+            if (dDiff !== 0) return dDiff;
+            const bSync = b.synced_at ? Date.parse(b.synced_at) || 0 : 0;
+            const aSync = a.synced_at ? Date.parse(a.synced_at) || 0 : 0;
+            if (bSync !== aSync) return bSync - aSync;
+            return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
+        });
     } else if (SPEED_SCOPE_MAP[cleanScope]) {
         filteredArticles = filteredArticles.toSorted((a, b) => {
             const dDiff = (b.transit_days ?? -1) - (a.transit_days ?? -1);
@@ -914,6 +1043,14 @@ async function getArticleReport({
             } else if (dDiff !== 0) {
                 return dDiff;
             }
+            return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
+        });
+    } else if (cleanScope === 'stuck_15_plus') {
+        filteredArticles = filteredArticles.toSorted((a, b) => {
+            const ageDiff = (b.booked_age_days ?? -1) - (a.booked_age_days ?? -1);
+            if (ageDiff !== 0) return ageDiff;
+            const idleDiff = (b.idle_days ?? -1) - (a.idle_days ?? -1);
+            if (idleDiff !== 0) return idleDiff;
             return extractOrderNum(b.order_no, b.id) - extractOrderNum(a.order_no, a.id);
         });
     } else if (AGING_SCOPE_MAP[cleanScope] || cleanScope === 'stuck_active') {

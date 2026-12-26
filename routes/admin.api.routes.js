@@ -777,15 +777,8 @@ router.get('/fetch-details', async (req, res) => {
 // 1. Fetch All Consignments with Parcel Counts
 router.get('/consignments', async (req, res) => {
     try {
-        const result = await db.query(`
-            SELECT c.*, 
-                   COALESCE(COUNT(p.id), 0)::int as total_parcels
-            FROM consignments c
-            LEFT JOIN consignment_parcels p ON c.id = p.consignment_id
-            GROUP BY c.id
-            ORDER BY c.id DESC
-        `);
-        res.json({ success: true, consignments: result.rows });
+        const consignments = await db.getConsignmentsSummaryList();
+        res.json({ success: true, consignments });
     } catch (error) {
         console.error("Fetch Consignments Error:", error);
         res.status(500).json({ success: false, msg: error.message });
@@ -4150,7 +4143,10 @@ router.get('/article-report/export-csv', async (req, res) => {
         if (req.query.latestDelivered === '1') fileName = 'avira-latest-delivered.csv';
         else if (scope === 'today_delivered') fileName = 'avira-today-delivered.csv';
         else if (scope === 'today_expected') fileName = 'avira-today-expected-delivered.csv';
+        else if (scope === 'stuck_15_plus') fileName = 'avira-15plus-stuck-parcels.csv';
         else if (scope === 'stuck_active') fileName = 'avira-stuck-parcels.csv';
+        else if (['delivered', 'active_tracking', 'out_for_delivery', 'in_transit_dispatched', 'returned_pending', 'returned', 'pending'].includes(scope)) fileName = `avira-${scope.replace(/_/g, '-')}.csv`;
+        else if (scope === 'search') fileName = 'avira-search-articles.csv';
         else if (scope.startsWith('speed_') || scope.startsWith('aging_')) fileName = `avira-${scope.replace(/_/g, '-')}.csv`;
         else if (scope === 'state' && stateFilter) fileName = `avira-state-${stateFilter.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
         else if (scope === 'hotspot' && hotspotFilter) fileName = `avira-hotspot-${hotspotFilter.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
@@ -4159,6 +4155,86 @@ router.get('/article-report/export-csv', async (req, res) => {
         return res.send('\uFEFF' + lines.join('\r\n'));
     } catch (err) {
         return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/article-report/export-complaint-excel', async (req, res) => {
+    try {
+        const { getArticleReport } = require('../config/article_report');
+        const {
+            buildIndiaPostComplaintWorkbook,
+            DEFAULT_COMPLAINT_SERVICE_NAME,
+            DEFAULT_COMPLAINT_TYPE,
+            MAX_COMPLAINT_RECORDS
+        } = require('../config/indiapost_complaint_excel');
+        const { IST_OFFSET_MS } = require('../config/schedule_helpers');
+
+        const body = req.body || {};
+        const requestedBarcodes = Array.isArray(body.barcodes)
+            ? body.barcodes.map((b) => String(b || '').trim().toUpperCase()).filter(Boolean)
+            : [];
+        const requestedOrderNos = Array.isArray(body.orderNos)
+            ? body.orderNos.map((o) => String(o || '').trim().toUpperCase()).filter(Boolean)
+            : [];
+
+        if (requestedBarcodes.length === 0 && requestedOrderNos.length === 0) {
+            return res.status(400).json({
+                success: false,
+                msg: 'Please select at least one stuck parcel to generate the India Post complaint Excel.'
+            });
+        }
+
+        const report = await getArticleReport({
+            statusFilter: body.status || 'all',
+            consignmentFilter: body.consignment || 'all',
+            scope: body.scope || 'all',
+            stateFilter: body.state || '',
+            hotspotFilter: body.hotspot || '',
+            search: body.search || ''
+        });
+
+        const barcodeSet = new Set(requestedBarcodes);
+        const orderSet = new Set(requestedOrderNos);
+
+        const selectedArticles = (report.articles || []).filter((item) => {
+            const b = String(item.barcode || '').trim().toUpperCase();
+            const o = String(item.order_no || '').trim().toUpperCase();
+            return (b && barcodeSet.has(b)) || (o && orderSet.has(o));
+        });
+
+        if (selectedArticles.length === 0) {
+            return res.status(400).json({
+                success: false,
+                msg: 'Selected orders were not found in the current report. Please refresh and try again.'
+            });
+        }
+
+        const uniqueCheckCount = new Set(selectedArticles.map((a) => String(a.barcode || '').trim().toUpperCase()).filter(Boolean)).size;
+        if (uniqueCheckCount > MAX_COMPLAINT_RECORDS) {
+            return res.status(400).json({
+                success: false,
+                msg: `India Post allows max ${MAX_COMPLAINT_RECORDS} records per complaint Excel (${uniqueCheckCount} unique parcels selected).`
+            });
+        }
+
+        const { workbook } = await buildIndiaPostComplaintWorkbook(selectedArticles, {
+            serviceName: String(body.serviceName || DEFAULT_COMPLAINT_SERVICE_NAME).trim(),
+            complaintType: String(body.complaintType || DEFAULT_COMPLAINT_TYPE).trim(),
+            customNote: String(body.customNote || '').trim()
+        });
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const istNow = new Date(Date.now() + IST_OFFSET_MS);
+        const stamp = `${String(istNow.getUTCDate()).padStart(2, '0')}-${String(istNow.getUTCMonth() + 1).padStart(2, '0')}-${istNow.getUTCFullYear()}`;
+        const fileName = `india-post-bulk-complaints-${stamp}.xlsx`;
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+        return res.send(Buffer.from(buffer));
+    } catch (err) {
+        console.error('Export India Post Complaint Excel Error:', err);
+        const statusCode = Number(err.statusCode) || 500;
+        return res.status(statusCode).json({ success: false, msg: err.message });
     }
 });
 

@@ -395,7 +395,7 @@ function normalizeIndiaPostJourney(journey) {
 class IndiaPostPortalBot {
     constructor() {
         this.customerId = (process.env.INDIA_POST_CUSTOMER_ID || '1613309268').trim();
-        this.password = process.env.INDIA_POST_PASSWORD || 'Dop@1234';
+        this.password = process.env.INDIA_POST_PASSWORD || 'Avira@156951';
         this.actionIds = { ...DEFAULT_ACTIONS };
 
         this.cookies = new Map();

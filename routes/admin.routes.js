@@ -158,15 +158,8 @@ router.get('/consignment', checkAdmin, async (req, res) => {
     try {
         const consignmentId = req.query.consignmentId ? parseInt(req.query.consignmentId, 10) : null;
 
-        // Fetch all consignments with parcel count
-        const consignmentsRes = await db.query(`
-            SELECT c.*, 
-                   COALESCE(COUNT(p.id), 0)::int as total_parcels
-            FROM consignments c
-            LEFT JOIN consignment_parcels p ON c.id = p.consignment_id
-            GROUP BY c.id
-            ORDER BY c.id DESC
-        `);
+        // Fetch all consignments with parcel count and searchable tracking numbers
+        const consignmentsRows = await db.getConsignmentsSummaryList();
 
         let activeConsignment = null;
         let activeParcels = [];
@@ -180,7 +173,7 @@ router.get('/consignment', checkAdmin, async (req, res) => {
         }
 
         res.render('admin/manual_entry', {
-            consignments: consignmentsRes.rows,
+            consignments: consignmentsRows,
             activeConsignment,
             activeParcels,
             consignmentId: activeConsignment ? activeConsignment.id : null
@@ -515,6 +508,15 @@ router.get('/stock', checkAdmin, async (req, res) => {
 // 📦 Admin Consignment-Wise Article Report View (Fast summary load + on-demand parcel drill-down)
 router.get('/article-report', checkAdmin, async (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    const complaintMeta = require('../config/indiapost_complaint_excel');
+    const complaintOptions = {
+        serviceNames: complaintMeta.COMPLAINT_SERVICE_NAMES,
+        defaultServiceName: complaintMeta.DEFAULT_COMPLAINT_SERVICE_NAME,
+        complaintTypes: complaintMeta.COMPLAINT_TYPES,
+        defaultComplaintType: complaintMeta.DEFAULT_COMPLAINT_TYPE,
+        maxRecords: complaintMeta.MAX_COMPLAINT_RECORDS,
+        maxDescriptionLength: complaintMeta.MAX_DESCRIPTION_LENGTH
+    };
     try {
         const { getConsignmentSummary } = require('../config/article_report');
         const indiaPostBot = require('../config/indiapost_bot');
@@ -530,6 +532,7 @@ router.get('/article-report', checkAdmin, async (req, res) => {
         res.render('admin/article_report', {
             report,
             botStatus,
+            complaintOptions,
             initialConsignment: req.query.consignment || null
         });
     } catch (err) {
@@ -556,7 +559,9 @@ router.get('/article-report', checkAdmin, async (req, res) => {
                     todayExpectedPendingOfdCount: 0,
                     avgDeliveryDays: null,
                     avgDispatchDays: null,
-                    stuckActiveCount: 0
+                    stuckActiveCount: 0,
+                    stuck15PlusCount: 0,
+                    stuck15PlusBarcodesCount: 0
                 },
                 consignments: [],
                 latestDelivered: [],
@@ -570,6 +575,7 @@ router.get('/article-report', checkAdmin, async (req, res) => {
                 }
             },
             botStatus: null,
+            complaintOptions,
             initialConsignment: null,
             loadError: err.message
         });
