@@ -862,6 +862,54 @@ class IndiaPostPortalBot {
 
         if (trackings.length === 0) return { updatedMain: 0, updatedOrdersMaster: 0 };
 
+        // Detect newly returned transitions before updating orders_master
+        const returnedTransitions = [];
+        const returnedItems = items.filter((it) => it?.tracking && !it.isPlaceholder && it.status === 'Returned');
+        if (returnedItems.length > 0) {
+            const retBarcodes = [...new Set(returnedItems.map((it) => it.tracking))];
+            try {
+                const prevRes = await pool.query(`
+                    SELECT DISTINCT ON (trk)
+                        trk,
+                        COALESCE(india_post_status, '') AS prev_status
+                    FROM (
+                        SELECT
+                            UPPER(COALESCE(
+                                NULLIF((regexp_match(tracking_no, '\\(([A-Za-z0-9]+)\\)'))[1], ''),
+                                NULLIF(TRIM(tracking_no), '')
+                            )) AS trk,
+                            india_post_status,
+                            id
+                        FROM orders_master
+                        WHERE tracking_no IS NOT NULL AND TRIM(tracking_no) != ''
+                    ) s
+                    WHERE trk = ANY($1::varchar[])
+                    ORDER BY trk, id DESC
+                `, [retBarcodes]);
+                const prevMap = new Map(prevRes.rows.map((r) => [r.trk, String(r.prev_status || '').trim()]));
+
+                const notifCheckRes = await pool.query(`
+                    SELECT barcode FROM article_return_notifications WHERE barcode = ANY($1::varchar[])
+                `, [retBarcodes]).catch(() => ({ rows: [] }));
+                const existingNotifSet = new Set(notifCheckRes.rows.map((r) => String(r.barcode || '').trim().toUpperCase()));
+
+                for (const it of returnedItems) {
+                    const prevStatus = prevMap.get(it.tracking) || '';
+                    const wasAlreadyReturned = /return|rto/i.test(prevStatus);
+                    if (!wasAlreadyReturned || !existingNotifSet.has(it.tracking)) {
+                        returnedTransitions.push({
+                            tracking: it.tracking,
+                            previousStatus: prevStatus || 'Pending',
+                            destination: it.destination || '',
+                            eventText: it.eventText || ''
+                        });
+                    }
+                }
+            } catch (retErr) {
+                console.warn('Return transition pre-check warning:', retErr.message);
+            }
+        }
+
         const mbRes = await pool.query(`
             UPDATE main_database AS mb
             SET
@@ -932,7 +980,12 @@ class IndiaPostPortalBot {
         `, [trackings, statuses, isPlaceholders, destinations, bookedDates, deliveryDates, eventTexts]);
 
         try {
-            const { invalidateArticleReportCache } = require('./article_report');
+            const { recordReturnedTransitionNotifications, invalidateArticleReportCache } = require('./article_report');
+            if (returnedTransitions.length > 0) {
+                await recordReturnedTransitionNotifications(returnedTransitions).catch((e) => {
+                    console.warn('Return notification save warning:', e.message);
+                });
+            }
             invalidateArticleReportCache();
         } catch (e) {}
 

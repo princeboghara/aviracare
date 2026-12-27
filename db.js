@@ -198,7 +198,24 @@ async function initIndexes() {
             key VARCHAR(80) PRIMARY KEY,
             value TEXT NOT NULL DEFAULT '',
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );`
+        );`,
+        `CREATE TABLE IF NOT EXISTS article_return_notifications (
+            id SERIAL PRIMARY KEY,
+            barcode VARCHAR(40) UNIQUE NOT NULL,
+            order_no VARCHAR(80) NOT NULL DEFAULT '',
+            member_id VARCHAR(80) NOT NULL DEFAULT '',
+            customer_name VARCHAR(255) NOT NULL DEFAULT '',
+            mobile VARCHAR(40) NOT NULL DEFAULT '',
+            consignment_id INTEGER DEFAULT NULL,
+            consignment_no VARCHAR(80) NOT NULL DEFAULT '',
+            destination VARCHAR(255) NOT NULL DEFAULT '',
+            latest_event TEXT NOT NULL DEFAULT '',
+            previous_status VARCHAR(80) NOT NULL DEFAULT '',
+            is_read BOOLEAN NOT NULL DEFAULT FALSE,
+            detected_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            read_at TIMESTAMP DEFAULT NULL
+        );`,
+        `CREATE INDEX IF NOT EXISTS idx_article_return_notif_unread ON article_return_notifications (is_read, detected_at DESC);`
     ];
 
     try {

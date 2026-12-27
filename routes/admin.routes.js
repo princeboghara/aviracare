@@ -572,7 +572,8 @@ router.get('/article-report', checkAdmin, async (req, res) => {
                     agingSummary: { activeMeasuredCount: 0, stuckCount: 0, issueCount: 0, buckets: { fresh_0_3: 0, mid_4_7: 0, aging_8_plus: 0 } },
                     states: [],
                     hotspots: []
-                }
+                },
+                returnNotifications: { notifications: [], unreadCount: 0, totalCount: 0 }
             },
             botStatus: null,
             complaintOptions,

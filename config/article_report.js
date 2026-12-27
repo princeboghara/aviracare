@@ -10,6 +10,7 @@ const { IST_OFFSET_MS } = require('./schedule_helpers');
 const SUMMARY_CACHE_TTL_MS = 30 * 1000;
 let summaryCache = null;
 let summaryPromise = null;
+let returnNotifSchemaPromise = null;
 const SEARCH_HAYSTACK_MAP = new WeakMap();
 
 const MONTHS_MAP = {
@@ -866,8 +867,262 @@ async function loadFastDataset({ forceRefresh = false } = {}) {
     return await summaryPromise;
 }
 
+async function ensureReturnNotificationsSchema() {
+    if (!returnNotifSchemaPromise) {
+        returnNotifSchemaPromise = (async () => {
+            await pool.query(`
+                CREATE TABLE IF NOT EXISTS article_return_notifications (
+                    id SERIAL PRIMARY KEY,
+                    barcode VARCHAR(40) UNIQUE NOT NULL,
+                    order_no VARCHAR(80) NOT NULL DEFAULT '',
+                    member_id VARCHAR(80) NOT NULL DEFAULT '',
+                    customer_name VARCHAR(255) NOT NULL DEFAULT '',
+                    mobile VARCHAR(40) NOT NULL DEFAULT '',
+                    consignment_id INTEGER DEFAULT NULL,
+                    consignment_no VARCHAR(80) NOT NULL DEFAULT '',
+                    destination VARCHAR(255) NOT NULL DEFAULT '',
+                    latest_event TEXT NOT NULL DEFAULT '',
+                    previous_status VARCHAR(80) NOT NULL DEFAULT '',
+                    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+                    detected_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    read_at TIMESTAMP DEFAULT NULL
+                )
+            `);
+            await pool.query(`CREATE INDEX IF NOT EXISTS idx_article_return_notif_unread ON article_return_notifications (is_read, detected_at DESC)`);
+            return true;
+        })().catch((err) => {
+            returnNotifSchemaPromise = null;
+            throw err;
+        });
+    }
+    return returnNotifSchemaPromise;
+}
+
+function dedupeArticlesByBarcode(articles) {
+    const byBarcode = new Map();
+    for (const item of articles || []) {
+        const barcode = String(item?.barcode || '').trim().toUpperCase();
+        if (!barcode) continue;
+        const existing = byBarcode.get(barcode);
+        if (!existing || (existing.with_order_no && !item.with_order_no)) {
+            byBarcode.set(barcode, item);
+        }
+    }
+    return [...byBarcode.values()];
+}
+
+async function syncMissingReturnedNotifications(allArticles) {
+    await ensureReturnNotificationsSchema();
+    const returnedRows = dedupeArticlesByBarcode((allArticles || []).filter((a) => a.status_key === 'returned' && a.barcode));
+    if (returnedRows.length === 0) return;
+
+    const barcodes = [];
+    const orderNos = [];
+    const memberIds = [];
+    const names = [];
+    const mobiles = [];
+    const consignmentIds = [];
+    const consignmentNos = [];
+    const destinations = [];
+    const latestEvents = [];
+    const detectedAts = [];
+
+    for (const r of returnedRows) {
+        barcodes.push(String(r.barcode).trim().toUpperCase());
+        orderNos.push(String(r.order_no || ''));
+        memberIds.push(String(r.member_id || ''));
+        names.push(String(r.name || 'Customer'));
+        mobiles.push(String(r.mobile || ''));
+        consignmentIds.push(r.consignment_id ? Number(r.consignment_id) : null);
+        consignmentNos.push(String(r.consignment_no || 'DIRECT'));
+        destinations.push(String(r.destination || ''));
+        latestEvents.push(String(r.latest_event || 'Returned to Sender'));
+        detectedAts.push(r.synced_at ? new Date(r.synced_at) : new Date());
+    }
+
+    await pool.query(`
+        INSERT INTO article_return_notifications (
+            barcode, order_no, member_id, customer_name, mobile,
+            consignment_id, consignment_no, destination, latest_event, previous_status, detected_at
+        )
+        SELECT
+            u.barcode, u.order_no, u.member_id, u.customer_name, u.mobile,
+            u.consignment_id, u.consignment_no, u.destination, u.latest_event, '', COALESCE(u.detected_at, NOW())
+        FROM unnest(
+            $1::varchar[], $2::varchar[], $3::varchar[], $4::varchar[], $5::varchar[],
+            $6::integer[], $7::varchar[], $8::varchar[], $9::text[], $10::timestamp[]
+        ) AS u(barcode, order_no, member_id, customer_name, mobile, consignment_id, consignment_no, destination, latest_event, detected_at)
+        ON CONFLICT (barcode) DO NOTHING
+    `, [barcodes, orderNos, memberIds, names, mobiles, consignmentIds, consignmentNos, destinations, latestEvents, detectedAts]);
+}
+
+async function recordReturnedTransitionNotifications(returnedEvents = []) {
+    if (!Array.isArray(returnedEvents) || returnedEvents.length === 0) return 0;
+    await ensureReturnNotificationsSchema();
+
+    const uniqueByTrk = new Map();
+    for (const ev of returnedEvents) {
+        const trk = String(ev?.tracking || ev?.barcode || '').trim().toUpperCase();
+        if (!trk) continue;
+        uniqueByTrk.set(trk, {
+            barcode: trk,
+            previousStatus: String(ev.previousStatus || '').trim(),
+            destination: String(ev.destination || '').trim(),
+            eventText: String(ev.eventText || '').trim()
+        });
+    }
+    if (uniqueByTrk.size === 0) return 0;
+
+    const targetBarcodes = [...uniqueByTrk.keys()];
+    const metaRes = await pool.query(`
+        WITH matched AS (
+            ${FAST_JOINED_CTE}
+        )
+        SELECT barcode, order_no, member_id, name, mobile, consignment_id, consignment_no,
+               ip_destination, ip_event, city, state, with_order_no
+        FROM matched
+        WHERE barcode = ANY($1::varchar[])
+    `, [targetBarcodes]).catch(() => ({ rows: [] }));
+
+    const metaMap = new Map();
+    for (const row of metaRes.rows) {
+        const b = String(row.barcode || '').trim().toUpperCase();
+        const prev = metaMap.get(b);
+        if (!prev || (prev.with_order_no && !row.with_order_no)) {
+            metaMap.set(b, row);
+        }
+    }
+
+    const barcodes = [];
+    const orderNos = [];
+    const memberIds = [];
+    const names = [];
+    const mobiles = [];
+    const consignmentIds = [];
+    const consignmentNos = [];
+    const destinations = [];
+    const latestEvents = [];
+    const prevStatuses = [];
+
+    for (const [trk, ev] of uniqueByTrk.entries()) {
+        const m = metaMap.get(trk) || {};
+        barcodes.push(trk);
+        orderNos.push(String(m.order_no || ''));
+        memberIds.push(String(m.member_id || ''));
+        names.push(String(m.name || 'Customer'));
+        mobiles.push(String(m.mobile || ''));
+        consignmentIds.push(m.consignment_id ? Number(m.consignment_id) : null);
+        consignmentNos.push(String(m.consignment_no || (m.consignment_id ? `CN-${m.consignment_id}` : 'DIRECT')));
+        destinations.push(String(ev.destination || m.ip_destination || m.city || m.state || ''));
+        latestEvents.push(String(ev.eventText || m.ip_event || 'Returned to Sender'));
+        prevStatuses.push(ev.previousStatus || '');
+    }
+
+    const upsertRes = await pool.query(`
+        INSERT INTO article_return_notifications (
+            barcode, order_no, member_id, customer_name, mobile,
+            consignment_id, consignment_no, destination, latest_event, previous_status,
+            is_read, detected_at, read_at
+        )
+        SELECT
+            u.barcode, u.order_no, u.member_id, u.customer_name, u.mobile,
+            u.consignment_id, u.consignment_no, u.destination, u.latest_event, u.previous_status,
+            FALSE, NOW(), NULL
+        FROM unnest(
+            $1::varchar[], $2::varchar[], $3::varchar[], $4::varchar[], $5::varchar[],
+            $6::integer[], $7::varchar[], $8::varchar[], $9::text[], $10::varchar[]
+        ) AS u(barcode, order_no, member_id, customer_name, mobile, consignment_id, consignment_no, destination, latest_event, previous_status)
+        ON CONFLICT (barcode) DO UPDATE SET
+            order_no = COALESCE(NULLIF(EXCLUDED.order_no, ''), article_return_notifications.order_no),
+            member_id = COALESCE(NULLIF(EXCLUDED.member_id, ''), article_return_notifications.member_id),
+            customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), article_return_notifications.customer_name),
+            mobile = COALESCE(NULLIF(EXCLUDED.mobile, ''), article_return_notifications.mobile),
+            consignment_id = COALESCE(EXCLUDED.consignment_id, article_return_notifications.consignment_id),
+            consignment_no = COALESCE(NULLIF(EXCLUDED.consignment_no, ''), article_return_notifications.consignment_no),
+            destination = COALESCE(NULLIF(EXCLUDED.destination, ''), article_return_notifications.destination),
+            latest_event = COALESCE(NULLIF(EXCLUDED.latest_event, ''), article_return_notifications.latest_event),
+            previous_status = COALESCE(NULLIF(EXCLUDED.previous_status, ''), article_return_notifications.previous_status),
+            is_read = FALSE,
+            detected_at = NOW(),
+            read_at = NULL
+        RETURNING id
+    `, [barcodes, orderNos, memberIds, names, mobiles, consignmentIds, consignmentNos, destinations, latestEvents, prevStatuses]);
+
+    return upsertRes.rowCount || 0;
+}
+
+async function getReturnNotifications({ dataset = null, limit = 50, forceRefresh = false } = {}) {
+    await ensureReturnNotificationsSchema();
+    const activeData = dataset || await loadFastDataset({ forceRefresh });
+    await syncMissingReturnedNotifications(activeData.allArticles).catch(() => {});
+
+    const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+    const [listRes, countRes] = await Promise.all([
+        pool.query(`
+            SELECT id, barcode, order_no, member_id, customer_name, mobile,
+                   consignment_id, consignment_no, destination, latest_event, previous_status,
+                   is_read, detected_at, read_at
+            FROM article_return_notifications
+            ORDER BY is_read ASC, detected_at DESC, id DESC
+            LIMIT $1
+        `, [safeLimit]),
+        pool.query(`
+            SELECT
+                COUNT(*) FILTER (WHERE NOT is_read)::int AS unread_count,
+                COUNT(*)::int AS total_count
+            FROM article_return_notifications
+        `)
+    ]);
+
+    const counts = countRes.rows[0] || {};
+    return {
+        notifications: listRes.rows.map((r) => ({
+            id: r.id,
+            barcode: r.barcode,
+            order_no: r.order_no,
+            member_id: r.member_id,
+            customer_name: r.customer_name,
+            mobile: r.mobile,
+            consignment_id: r.consignment_id,
+            consignment_key: r.consignment_id ? String(r.consignment_id) : 'unassigned',
+            consignment_no: r.consignment_no || 'DIRECT',
+            destination: r.destination,
+            latest_event: r.latest_event,
+            previous_status: r.previous_status,
+            is_read: Boolean(r.is_read),
+            detected_at: r.detected_at ? new Date(r.detected_at).toISOString() : null,
+            read_at: r.read_at ? new Date(r.read_at).toISOString() : null
+        })),
+        unreadCount: Number(counts.unread_count || 0),
+        totalCount: Number(counts.total_count || 0)
+    };
+}
+
+async function markReturnNotificationsRead({ id = null, all = false } = {}) {
+    await ensureReturnNotificationsSchema();
+    if (all) {
+        await pool.query(`
+            UPDATE article_return_notifications
+            SET is_read = TRUE, read_at = NOW()
+            WHERE is_read = FALSE
+        `);
+    } else if (id !== null && id !== undefined && !isNaN(Number(id))) {
+        await pool.query(`
+            UPDATE article_return_notifications
+            SET is_read = TRUE, read_at = NOW()
+            WHERE id = $1
+        `, [Number(id)]);
+    }
+    return getReturnNotifications();
+}
+
 async function getConsignmentSummary({ search = '', latestLimit = 30, forceRefresh = false } = {}) {
     const data = await loadFastDataset({ forceRefresh });
+    const returnNotifications = await getReturnNotifications({ dataset: data }).catch(() => ({
+        notifications: [],
+        unreadCount: 0,
+        totalCount: 0
+    }));
     const q = String(search || '').trim().toLowerCase();
     const filteredConsignments = q
         ? data.consignments.filter((cn) => `${cn.consignment_no} ${cn.title} ${cn.dispatch_date}`.toLowerCase().includes(q))
@@ -882,7 +1137,8 @@ async function getConsignmentSummary({ search = '', latestLimit = 30, forceRefre
         latestDelivered: data.latestDeliveredAll.slice(0, safeLimit),
         totalDeliveredCount: data.latestDeliveredAll.length,
         recentDeliveryDates: data.recentDeliveryDates,
-        performanceReport: data.performanceReport
+        performanceReport: data.performanceReport,
+        returnNotifications
     };
 }
 
@@ -1085,7 +1341,15 @@ module.exports = {
     getLatestDelivered,
     getArticleReport,
     getStatePerformanceReport,
+    getReturnNotifications,
+    markReturnNotificationsRead,
+    recordReturnedTransitionNotifications,
     invalidateArticleReportCache,
     extractBarcode,
-    classifyArticleStatus
+    classifyArticleStatus,
+    parseCalendarParts,
+    getTodayIstInfo,
+    normalizeStateKeyRaw,
+    resolveCleanState,
+    MONTHS_SHORT
 };

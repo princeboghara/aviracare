@@ -1,5 +1,6 @@
 const db = require('../db');
 const logger = require('../config/logger');
+const { estimateParcelDeliveryAndDistance } = require('../config/delivery_estimator');
 
 const INDIA_POST_HOME_URL = 'https://www.indiapost.gov.in/';
 const MAX_WHATSAPP_PARCELS = 5;
@@ -9,7 +10,7 @@ function extractCleanBarcode(raw) {
     return m ? m[1] : '';
 }
 
-const POSTAL_NOISE_REGEX = /\b(?:S\.?O\.?|H\.?O\.?|B\.?O\.?|G\.?P\.?O\.?|N\.?D\.?H\.?O\.?|P\.?O\.?|P\.?H\.?|T\.?M\.?O\.?|R\.?M\.?S\.?|B\.?N\.?P\.?L\.?|OFFICE|I\.?D\.?C\.?|N\.?D\.?C\.?|N\.?S\.?H\.?|D\.?C\.?|C\.?P\.?C\.?|B\.?P\.?C\.?|I\.?C\.?H\.?|HUB|A\.?M\.?P\.?C\.?|R\.?S\.?|A\.?P\.?|M\.?B\.?|T\.?B\.?C\.?|D\.?P\.?C\.?|INTEGRATED|PARCEL|MAIL)\b/gi;
+const POSTAL_NOISE_REGEX = /\b(?:S\.?O\.?|H\.?O\.?|B\.?O\.?|G\.?P\.?O\.?|N\.?D\.?H\.?O\.?|P\.?O\.?|P\.?H\.?|T\.?M\.?O\.?|R\.?M\.?S\.?|B\.?N\.?P\.?L\.?|COUNTER|OFFICE|I\.?D\.?C\.?|N\.?D\.?C\.?|N\.?S\.?H\.?|D\.?C\.?|C\.?P\.?C\.?|B\.?P\.?C\.?|I\.?C\.?H\.?|HUB|A\.?M\.?P\.?C\.?|R\.?S\.?|A\.?P\.?|M\.?B\.?|T\.?B\.?C\.?|D\.?P\.?C\.?|INTEGRATED|PARCEL|MAIL)\b/gi;
 
 function cleanPlaceName(raw) {
     let text = String(raw || '').trim();
@@ -140,8 +141,11 @@ function resolveClearParcelStatus(row, trkInfo) {
 function resolveOverallAssuranceNote(orders) {
     if (!Array.isArray(orders) || orders.length === 0) return '';
     const ofd = orders.find((o) => o.status_key === 'out_for_delivery');
-    if (ofd) return ASSURANCE_BY_STATUS_KEY.out_for_delivery;
+    if (ofd) return ofd.assurance_note || ASSURANCE_BY_STATUS_KEY.out_for_delivery;
+    const delayed = orders.find((o) => o.is_revised_estimate && o.assurance_note);
+    if (delayed) return delayed.assurance_note;
     for (const o of orders) {
+        if (o.assurance_note) return o.assurance_note;
         if (ASSURANCE_BY_STATUS_KEY[o.status_key]) {
             return ASSURANCE_BY_STATUS_KEY[o.status_key];
         }
@@ -189,6 +193,30 @@ function resolveWithSummary(row) {
     return { withLabel: '', withOrder: '', withOrders: [] };
 }
 
+function formatLocationLine(o, prefix = '') {
+    const hasLoc = Boolean(o.current_location);
+    const hasDist = Number.isFinite(o.distance_km);
+    if (hasLoc && hasDist) {
+        return `${prefix}📍 Current Location: *${o.current_location}* (~${o.distance_km} km away)`;
+    }
+    if (hasLoc) {
+        return `${prefix}📍 Current Location: *${o.current_location}*`;
+    }
+    if (hasDist) {
+        return `${prefix}📍 Distance Left: ~${o.distance_km} km away`;
+    }
+    return '';
+}
+
+function formatEstimatedDeliveryLine(o, prefix = '') {
+    if (!o.estimated_delivery) return '';
+    if (o.status_key === 'out_for_delivery') {
+        return `${prefix}🗓️ Expected Delivery: *${o.estimated_delivery}*`;
+    }
+    const label = o.is_revised_estimate ? 'Revised Est. Delivery' : 'Est. Delivery';
+    return `${prefix}🗓️ ${label}: *${o.estimated_delivery}*`;
+}
+
 function buildMinimalParcelInfo(orders) {
     if (!orders || orders.length === 0) return { parcelInfo: '', assuranceNote: '' };
     const visible = orders.slice(0, MAX_WHATSAPP_PARCELS);
@@ -203,7 +231,10 @@ function buildMinimalParcelInfo(orders) {
         ];
         if (o.with_info) lines.push(`🔗 With: *${o.with_info}*`);
         lines.push('', o.highlighted_status);
-        if (o.current_location) lines.push(`📍 Current Location: *${o.current_location}*`);
+        const locLine = formatLocationLine(o);
+        if (locLine) lines.push(locLine);
+        const estLine = formatEstimatedDeliveryLine(o);
+        if (estLine) lines.push(estLine);
         if (assuranceNote) lines.push('', assuranceNote);
         return { parcelInfo: lines.join('\n'), assuranceNote };
     }
@@ -212,7 +243,10 @@ function buildMinimalParcelInfo(orders) {
         const subLines = [`${idx + 1}. 📅 ${o.order_date} | \`${o.tracking}\``];
         if (o.with_info) subLines.push(`   🔗 With: *${o.with_info}*`);
         subLines.push('', `   ${o.highlighted_status}`);
-        if (o.current_location) subLines.push(`   📍 Current Location: *${o.current_location}*`);
+        const locLine = formatLocationLine(o, '   ');
+        if (locLine) subLines.push(locLine);
+        const estLine = formatEstimatedDeliveryLine(o, '   ');
+        if (estLine) subLines.push(estLine);
         return subLines.join('\n');
     });
     if (hiddenCount > 0) {
@@ -464,11 +498,36 @@ module.exports = async (req, res) => {
                     amount: row.amount || '0',
                     city: row.city || '',
                     state: row.state || '',
+                    pincode: (row.pincode || '').trim(),
                     mobile: row.mobile || '',
+                    distance_km: null,
+                    scan_pincode: '',
+                    final_pincode: '',
+                    estimated_delivery: '',
+                    estimated_min_date: '',
+                    estimated_max_date: '',
+                    is_revised_estimate: false,
                     tracking_url: trkInfo.tracking && !trkInfo.isShopPickup ? INDIA_POST_HOME_URL : ''
                 });
             }
         }
+
+        // Enrich visible parcels (up to MAX_WHATSAPP_PARCELS) with km distance & 2-3 day expected delivery window
+        await Promise.all(uniqueOrders.slice(0, MAX_WHATSAPP_PARCELS).map(async (ord) => {
+            try {
+                const est = await estimateParcelDeliveryAndDistance(ord);
+                ord.distance_km = est.distance_km;
+                ord.scan_pincode = est.scan_pincode;
+                ord.final_pincode = est.final_pincode;
+                ord.estimated_delivery = est.estimated_delivery;
+                ord.estimated_min_date = est.estimated_min_date;
+                ord.estimated_max_date = est.estimated_max_date;
+                ord.is_revised_estimate = est.is_revised_estimate;
+                if (est.is_revised_estimate && est.revised_assurance_note) {
+                    ord.assurance_note = est.revised_assurance_note;
+                }
+            } catch (_) {}
+        }));
 
         const latestOrder = uniqueOrders[0];
         const trackingNo = latestOrder.tracking;
@@ -506,6 +565,9 @@ module.exports = async (req, res) => {
             latest_status: latestOrder.latest_status,
             current_status: latestOrder.current_status,
             current_location: latestOrder.current_location,
+            distance_km: latestOrder.distance_km,
+            estimated_delivery: latestOrder.estimated_delivery,
+            is_revised_estimate: latestOrder.is_revised_estimate,
             status: latestOrder.latest_status,
             highlighted_status: latestOrder.highlighted_status,
             assurance_note: assuranceNote,
@@ -529,6 +591,13 @@ module.exports = async (req, res) => {
                 latest_status: latestOrder.latest_status,
                 current_status: latestOrder.current_status,
                 current_location: latestOrder.current_location,
+                distance_km: latestOrder.distance_km,
+                scan_pincode: latestOrder.scan_pincode,
+                final_pincode: latestOrder.final_pincode,
+                estimated_delivery: latestOrder.estimated_delivery,
+                estimated_min_date: latestOrder.estimated_min_date,
+                estimated_max_date: latestOrder.estimated_max_date,
+                is_revised_estimate: latestOrder.is_revised_estimate,
                 status: latestOrder.latest_status,
                 highlighted_status: latestOrder.highlighted_status,
                 assurance_note: assuranceNote,
@@ -540,6 +609,7 @@ module.exports = async (req, res) => {
                 order_date: latestOrder.order_date,
                 city: latestOrder.city || '',
                 state: latestOrder.state || '',
+                pincode: latestOrder.pincode || '',
                 tracking_url: INDIA_POST_HOME_URL,
                 reply_text: readyMsg,
                 orders: uniqueOrders

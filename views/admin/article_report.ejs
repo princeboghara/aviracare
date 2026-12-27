@@ -20,6 +20,10 @@
     const botOn = Boolean(st.isBotEnabled);
     const botTimes = st.scheduleLabel || st.dailyTimesLabel || 'Every 1 Hour';
     const botTrackSubLabel = st.shortTrackLabel || 'Tracked every 1 hour';
+    const retNotif = (r.returnNotifications && typeof r.returnNotifications === 'object')
+        ? r.returnNotifications
+        : { notifications: [], unreadCount: 0, totalCount: 0 };
+    const notifUnread = Number(retNotif.unreadCount || 0);
     const initCons = typeof initialConsignment !== 'undefined' && initialConsignment ? String(initialConsignment) : '';
     const compOpts = (typeof complaintOptions !== 'undefined' && complaintOptions)
         ? complaintOptions
@@ -498,6 +502,30 @@
             background: rgba(15, 23, 42, 0.55);
             backdrop-filter: blur(2px);
         }
+
+        dialog#returnNotifDialog {
+            margin: auto;
+            border: 1px solid #cbd5e1;
+            border-radius: 1rem;
+            padding: 0;
+            max-width: min(680px, 94vw);
+            width: 100%;
+            box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.25);
+        }
+        dialog#returnNotifDialog:modal,
+        dialog#articleDetailDialog:modal {
+            overscroll-behavior: contain;
+        }
+        dialog#returnNotifDialog::backdrop {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(2px);
+            overflow: hidden;
+            overscroll-behavior: contain;
+        }
+        dialog#articleDetailDialog::backdrop {
+            overflow: hidden;
+            overscroll-behavior: contain;
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased min-h-screen">
@@ -527,6 +555,17 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
+                    <button type="button"
+                            id="btnReturnNotifications"
+                            aria-label="Returned Parcel (RTO) Notifications (<%= notifUnread %> unread)"
+                            class="ctrl-btn bg-white hover:bg-rose-50 border <%= notifUnread > 0 ? 'border-rose-300 text-rose-900' : 'border-slate-300 text-slate-800' %> shadow-2xs">
+                        <i id="returnNotifBellIcon" class="fa-solid fa-bell <%= notifUnread > 0 ? 'text-rose-600' : 'text-slate-500' %>" aria-hidden="true"></i>
+                        <span>Notifications</span>
+                        <span id="returnNotifBadge"
+                              class="<%= notifUnread > 0 ? '' : 'hidden' %> inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-black font-mono tabular-nums">
+                            <%= notifUnread %>
+                        </span>
+                    </button>
                     <button type="button"
                             onclick="triggerArticleSync(false)"
                             class="ctrl-btn bg-slate-900 hover:bg-slate-800 text-white shadow-2xs">
@@ -1577,7 +1616,7 @@
             </section>
         </main>
 
-        <dialog id="articleDetailDialog" aria-labelledby="detailDialogTitle">
+        <dialog id="articleDetailDialog" closedby="any" aria-labelledby="detailDialogTitle">
             <div class="bg-white p-5 space-y-4">
                 <div class="flex items-center justify-between border-b border-slate-200 pb-3">
                     <h2 id="detailDialogTitle" class="text-sm font-black text-slate-900">Article Tracking Details</h2>
@@ -1591,6 +1630,45 @@
                 <dl id="detailDialogBody" class="grid grid-cols-2 gap-3 text-xs"></dl>
             </div>
         </dialog>
+
+        <dialog id="returnNotifDialog" closedby="any" aria-labelledby="returnNotifDialogTitle">
+            <div class="bg-white flex flex-col max-h-[82vh]">
+                <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center flex-shrink-0">
+                            <i class="fa-solid fa-bell text-sm" aria-hidden="true"></i>
+                        </div>
+                        <div>
+                            <h1 id="returnNotifDialogTitle" class="text-sm font-black text-slate-900">Returned Parcel (RTO) Notifications</h1>
+                            <p id="returnNotifSubtext" class="text-[11px] font-semibold text-slate-500 tabular-nums">Loading alerts...</p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button"
+                                id="btnMarkAllReturnsRead"
+                                class="ctrl-btn bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-300 text-slate-800 min-h-[34px] px-3 py-1.5">
+                            <i class="fa-solid fa-check-double text-emerald-600" aria-hidden="true"></i>
+                            <span>Mark All Read</span>
+                        </button>
+                        <button type="button"
+                                id="btnViewAllRtoFromNotif"
+                                class="ctrl-btn bg-rose-600 hover:bg-rose-700 text-white min-h-[34px] px-3 py-1.5">
+                            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+                            <span>View All RTO</span>
+                        </button>
+                        <button type="button"
+                                id="btnCloseReturnNotifDialog"
+                                autofocus
+                                onclick="document.getElementById('returnNotifDialog').close()"
+                                class="w-8 h-8 rounded-lg bg-white hover:bg-slate-200 border border-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                                aria-label="Close Notifications Dialog">
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+                <div id="returnNotifList" class="p-4 space-y-2.5 overflow-y-auto flex-1"></div>
+            </div>
+        </dialog>
     </div>
 
     <script>
@@ -1599,6 +1677,7 @@
             let currentLatestDelivered = <%- JSON.stringify(latestList) %>;
             let currentPerformance = <%- JSON.stringify(perf) %>;
             let latestKpis = <%- JSON.stringify(k) %>;
+            let currentReturnNotifs = <%- JSON.stringify(retNotif).replace(/</g, '\\u003c') %>;
             const complaintConfig = <%- JSON.stringify(compOpts).replace(/</g, '\\u003c') %>;
             const COMPLAINT_SVC_STORAGE_KEY = 'avira_indiapost_complaint_service_v1';
             const AUTO_COMPLAINT_SCOPES = new Set(['stuck_15_plus', 'stuck_active', 'aging_8_plus']);
@@ -2910,6 +2989,9 @@
                     renderLatestDeliveredRows(currentLatestDelivered, data.totalDeliveredCount);
                     setTxtIfExists('quickLatestCount', data.totalDeliveredCount ?? currentLatestDelivered.length);
                 }
+                if (data.returnNotifications) {
+                    applyReturnNotificationsData(data.returnNotifications);
+                }
             }
 
             function setTxtIfExists(id, val) {
@@ -3082,8 +3164,10 @@
                             announce(payload.message || 'Tracking update completed.');
                             if (activeConsKey) {
                                 await loadConsignmentParcels(activeConsKey, true);
+                                await refreshReturnNotifications(false);
                             } else if (activeDrillSpec) {
                                 await loadDrillOrders(activeDrillSpec, true);
+                                await refreshReturnNotifications(false);
                             } else {
                                 await refreshSummaryOnly(true);
                             }
@@ -3149,6 +3233,185 @@
                 `;
                 document.getElementById('articleDetailDialog').showModal();
             };
+
+            function applyReturnNotificationsData(payload) {
+                if (!payload || typeof payload !== 'object') return;
+                const prevUnread = Number(currentReturnNotifs?.unreadCount || 0);
+                currentReturnNotifs = {
+                    notifications: Array.isArray(payload.notifications) ? payload.notifications : [],
+                    unreadCount: Number(payload.unreadCount || 0),
+                    totalCount: Number(payload.totalCount || 0)
+                };
+                const unread = currentReturnNotifs.unreadCount;
+                const total = currentReturnNotifs.totalCount;
+
+                const btn = document.getElementById('btnReturnNotifications');
+                const bell = document.getElementById('returnNotifBellIcon');
+                const badge = document.getElementById('returnNotifBadge');
+                const sub = document.getElementById('returnNotifSubtext');
+                const markAllBtn = document.getElementById('btnMarkAllReturnsRead');
+
+                if (btn) {
+                    btn.setAttribute('aria-label', `Returned Parcel (RTO) Notifications (${unread} unread)`);
+                    btn.classList.toggle('border-rose-300', unread > 0);
+                    btn.classList.toggle('text-rose-900', unread > 0);
+                    btn.classList.toggle('border-slate-300', unread === 0);
+                    btn.classList.toggle('text-slate-800', unread === 0);
+                }
+                if (bell) {
+                    bell.classList.toggle('text-rose-600', unread > 0);
+                    bell.classList.toggle('text-slate-500', unread === 0);
+                }
+                if (badge) {
+                    badge.textContent = String(unread);
+                    badge.classList.toggle('hidden', unread <= 0);
+                }
+                if (sub) {
+                    sub.textContent = `${unread} unread · ${total} total returned parcel(s)`;
+                }
+                if (markAllBtn) {
+                    markAllBtn.disabled = unread <= 0;
+                    markAllBtn.classList.toggle('opacity-50', unread <= 0);
+                }
+                if (unread > prevUnread) {
+                    announce(`${unread} returned parcel notification${unread === 1 ? '' : 's'} awaiting review.`);
+                }
+                renderReturnNotificationsList();
+            }
+
+            function renderReturnNotificationsList() {
+                const wrap = document.getElementById('returnNotifList');
+                if (!wrap) return;
+                const list = currentReturnNotifs?.notifications || [];
+                if (list.length === 0) {
+                    wrap.innerHTML = `
+                        <div class="py-12 text-center text-slate-400 space-y-2">
+                            <i class="fa-regular fa-bell-slash text-3xl text-slate-300" aria-hidden="true"></i>
+                            <p class="text-xs font-bold text-slate-600">No returned parcel notifications yet.</p>
+                            <p class="text-[11px] text-slate-400">Whenever India Post Bot detects a parcel returning (RTO), an alert appears here.</p>
+                        </div>
+                    `;
+                    return;
+                }
+                wrap.innerHTML = list.map((n) => {
+                    const detectedStr = n.detected_at ? istFmt.format(new Date(n.detected_at)) : '';
+                    const isUnread = !n.is_read;
+                    const transitionTag = n.previous_status
+                        ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">${escapeHtml(n.previous_status)} &rarr; Returned</span>`
+                        : `<span class="inline-flex items-center px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 text-[10px] font-bold">Returned (RTO)</span>`;
+                    return `
+                        <article class="rounded-xl border p-3.5 transition-colors ${isUnread ? 'bg-rose-50/70 border-rose-200' : 'bg-white border-slate-200'}">
+                            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                                <div class="space-y-1 min-w-0">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        ${isUnread ? '<span class="inline-block w-2 h-2 rounded-full bg-rose-600" aria-label="Unread"></span><span class="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">NEW</span>' : ''}
+                                        <span class="font-mono font-black text-xs text-slate-900">${escapeHtml(n.order_no || '—')}</span>
+                                        <span class="font-mono font-bold text-xs text-blue-700">${escapeHtml(n.barcode)}</span>
+                                        <span class="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] font-bold text-slate-700">${escapeHtml(n.consignment_no || 'DIRECT')}</span>
+                                        ${transitionTag}
+                                    </div>
+                                    <p class="text-xs font-bold text-slate-900">${escapeHtml(n.customer_name || 'Customer')} <span class="font-mono text-slate-500 font-medium">${escapeHtml(n.mobile || n.member_id || '')}</span></p>
+                                    <p class="text-[11px] text-slate-600 break-words"><strong class="text-slate-800">${escapeHtml(n.destination || '—')}</strong>${n.latest_event ? ' — ' + escapeHtml(n.latest_event) : ''}</p>
+                                    <p class="text-[10px] font-mono text-slate-400">Detected: ${escapeHtml(detectedStr || 'Recently')}</p>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-1.5 flex-shrink-0">
+                                    <button type="button"
+                                            data-notif-action="consignment"
+                                            data-consignment-key="${escapeHtml(n.consignment_key)}"
+                                            data-notif-id="${n.id}"
+                                            class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-bold cursor-pointer">
+                                        Open Batch
+                                    </button>
+                                    <button type="button"
+                                            data-notif-action="track"
+                                            data-barcode="${escapeHtml(n.barcode)}"
+                                            class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer">
+                                        Track
+                                    </button>
+                                    ${isUnread ? `<button type="button" data-notif-action="read" data-notif-id="${n.id}" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-300 text-emerald-700 text-[11px] font-bold cursor-pointer">Mark Read</button>` : ''}
+                                </div>
+                            </div>
+                        </article>
+                    `;
+                }).join('');
+            }
+
+            async function refreshReturnNotifications(forceRefresh = false) {
+                try {
+                    const res = await fetch(`/admin/api/article-report/return-notifications${forceRefresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    if (data && data.success) applyReturnNotificationsData(data);
+                } catch (_) {}
+            }
+
+            async function markReturnNotificationsReadApi({ id = null, all = false } = {}) {
+                try {
+                    const res = await fetch('/admin/api/article-report/return-notifications/read', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ id, all })
+                    });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    if (data && data.success) applyReturnNotificationsData(data);
+                } catch (_) {}
+            }
+
+            document.getElementById('btnReturnNotifications')?.addEventListener('click', function() {
+                const dlg = document.getElementById('returnNotifDialog');
+                renderReturnNotificationsList();
+                if (dlg && !dlg.open) dlg.showModal();
+                refreshReturnNotifications(false);
+            });
+
+            document.getElementById('btnMarkAllReturnsRead')?.addEventListener('click', function() {
+                markReturnNotificationsReadApi({ all: true });
+            });
+
+            document.getElementById('btnViewAllRtoFromNotif')?.addEventListener('click', function() {
+                const dlg = document.getElementById('returnNotifDialog');
+                if (dlg && dlg.open) dlg.close();
+                const bellBtn = document.getElementById('btnReturnNotifications');
+                openKpiDrilldown('returned', 'Returned (RTO) Orders', bellBtn);
+            });
+
+            document.getElementById('returnNotifList')?.addEventListener('click', function(e) {
+                const btn = e.target.closest('button[data-notif-action]');
+                if (!btn) return;
+                const action = btn.getAttribute('data-notif-action');
+                const notifId = btn.getAttribute('data-notif-id');
+                if (action === 'read' && notifId) {
+                    markReturnNotificationsReadApi({ id: Number(notifId) });
+                } else if (action === 'consignment') {
+                    const key = btn.getAttribute('data-consignment-key');
+                    if (notifId) markReturnNotificationsReadApi({ id: Number(notifId) });
+                    document.getElementById('returnNotifDialog')?.close();
+                    if (key) window.openConsignmentDrilldown(key);
+                } else if (action === 'track') {
+                    const barcode = btn.getAttribute('data-barcode');
+                    document.getElementById('returnNotifDialog')?.close();
+                    if (barcode) window.retrackSingleArticle(barcode);
+                }
+            });
+
+            // Light-dismiss fallback for browsers without native dialog closedby="any"
+            if (!('closedBy' in HTMLDialogElement.prototype)) {
+                const outside = (e, dlg) => {
+                    const r = dlg.getBoundingClientRect();
+                    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+                };
+                for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+                    let pressedOutside = false;
+                    dlg.addEventListener('pointerdown', (e) => { pressedOutside = outside(e, dlg); });
+                    dlg.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e, dlg)) dlg.close(); });
+                }
+            }
+
+            applyReturnNotificationsData(currentReturnNotifs);
+            setInterval(() => {
+                if (!document.hidden) refreshReturnNotifications(false);
+            }, 60 * 1000);
 
             if (activeConsKey && activeConsKey !== 'all') {
                 openConsignmentDrilldown(activeConsKey);

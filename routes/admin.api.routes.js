@@ -4238,6 +4238,33 @@ router.post('/article-report/export-complaint-excel', async (req, res) => {
     }
 });
 
+router.get('/article-report/return-notifications', async (req, res) => {
+    try {
+        const { getReturnNotifications } = require('../config/article_report');
+        const data = await getReturnNotifications({
+            limit: Number(req.query.limit) || 50,
+            forceRefresh: req.query.refresh === '1' || req.query.refresh === 'true'
+        });
+        return res.json({ success: true, ...data });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
+router.post('/article-report/return-notifications/read', async (req, res) => {
+    try {
+        const { markReturnNotificationsRead } = require('../config/article_report');
+        const body = req.body || {};
+        const data = await markReturnNotificationsRead({
+            id: body.id ?? null,
+            all: Boolean(body.all)
+        });
+        return res.json({ success: true, ...data });
+    } catch (err) {
+        return res.status(500).json({ success: false, msg: err.message });
+    }
+});
+
 // 🚀 7. Trigger One-Click India Post Live Sync (Await full completion)
 router.post('/indiapost-sync-now', async (req, res) => {
     try {
