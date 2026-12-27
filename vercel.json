@@ -10,7 +10,13 @@
     },
     {
       "src": "api/tracking.js",
-      "use": "@vercel/node"
+      "use": "@vercel/node",
+      "config": {
+        "includeFiles": [
+          "config/pincode_centroids.json",
+          "node_modules/@devzoy/indian-pincode-geo/data/**"
+        ]
+      }
     },
     {
       "src": "api/order-tracking.js",
@@ -22,7 +28,9 @@
       "config": {
         "includeFiles": [
           "views/**",
-          "public/**"
+          "public/**",
+          "config/pincode_centroids.json",
+          "node_modules/@devzoy/indian-pincode-geo/data/**"
         ]
       }
     }

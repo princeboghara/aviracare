@@ -526,7 +526,9 @@ module.exports = async (req, res) => {
                 if (est.is_revised_estimate && est.revised_assurance_note) {
                     ord.assurance_note = est.revised_assurance_note;
                 }
-            } catch (_) {}
+            } catch (estErr) {
+                console.warn('Delivery estimator skipped:', estErr?.message || estErr);
+            }
         }));
 
         const latestOrder = uniqueOrders[0];

@@ -4,7 +4,11 @@
  * offline coordinates, and historical state transit averages from `orders_master`.
  */
 
-const geo = require('@devzoy/indian-pincode-geo');
+let geo = null;
+try { geo = require('@devzoy/indian-pincode-geo'); } catch (_) {}
+const staticCentroidsData = require('./pincode_centroids.json');
+const STATIC_CENTROIDS = staticCentroidsData?.centroids || {};
+const STATIC_SCALE = Number(staticCentroidsData?.scale) || 100000;
 const db = require('../db');
 const {
     parseCalendarParts,
@@ -119,6 +123,40 @@ function haversineKm(c1, c2) {
     return 2 * EARTH_RADIUS_KM * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function getCentroidSafe(pin) {
+    const raw = STATIC_CENTROIDS[pin];
+    if (Array.isArray(raw) && raw.length >= 2) {
+        return { latitude: raw[0] / STATIC_SCALE, longitude: raw[1] / STATIC_SCALE };
+    }
+    if (geo && typeof geo.getCentroid === 'function') {
+        try {
+            const c = geo.getCentroid(pin);
+            if (c && Number.isFinite(c.latitude) && Number.isFinite(c.longitude)) return c;
+        } catch (_) {}
+    }
+    return null;
+}
+
+function lookupGeoOfficesSafe(pin) {
+    if (geo && typeof geo.lookup === 'function') {
+        try {
+            const list = geo.lookup(pin);
+            return Array.isArray(list) ? list : [];
+        } catch (_) {}
+    }
+    return [];
+}
+
+function getDistrictPincodesSafe(district) {
+    if (geo && typeof geo.getPincodes === 'function') {
+        try {
+            const list = geo.getPincodes({ district });
+            return Array.isArray(list) ? list : [];
+        } catch (_) {}
+    }
+    return [];
+}
+
 /**
  * Resolves coordinates for any valid 6-digit Indian pincode with prefix neighbor fallback.
  */
@@ -126,10 +164,8 @@ function resolvePincodeCoords(rawPin) {
     const pin = extractPin6(rawPin);
     if (!pin) return null;
 
-    const exact = geo.getCentroid(pin);
-    if (exact && Number.isFinite(exact.latitude) && Number.isFinite(exact.longitude)) {
-        return exact;
-    }
+    const exact = getCentroidSafe(pin);
+    if (exact) return exact;
 
     const num = Number(pin);
     for (const prefixLen of [5, 4, 3]) {
@@ -138,10 +174,8 @@ function resolvePincodeCoords(rawPin) {
             for (const cand of [num - offset, num + offset]) {
                 const candStr = String(cand);
                 if (candStr.length === 6 && candStr.startsWith(prefix)) {
-                    const c = geo.getCentroid(candStr);
-                    if (c && Number.isFinite(c.latitude) && Number.isFinite(c.longitude)) {
-                        return c;
-                    }
+                    const c = getCentroidSafe(candStr);
+                    if (c) return c;
                 }
             }
         }
@@ -370,7 +404,7 @@ function resolveScanOfficePincode(pinIdx, scanOfficeRaw, destContext = {}) {
         if (localHit) {
             return { pincode: destPin, isLocalDest: true };
         }
-        const geoOffices = geo.lookup ? (geo.lookup(destPin) || []) : [];
+        const geoOffices = lookupGeoOfficesSafe(destPin);
         const geoHit = geoOffices.find((o) => {
             const norm = normalizeCityToken(o?.officeName);
             return norm && (norm === core || core.includes(norm) || norm.includes(core));
@@ -462,7 +496,7 @@ function resolveScanOfficePincode(pinIdx, scanOfficeRaw, destContext = {}) {
 
     // 5. District centroid fallback in @devzoy/indian-pincode-geo for major hubs (e.g. Allahabad/Prayagraj hubs)
     for (const tok of candidates) {
-        const distPincodes = geo.getPincodes ? geo.getPincodes({ district: tok }) : [];
+        const distPincodes = getDistrictPincodesSafe(tok);
         if (Array.isArray(distPincodes) && distPincodes.length > 0) {
             const sortedPins = [...distPincodes].sort();
             return { pincode: sortedPins[0], isLocalDest: sortedPins[0] === destPin };
